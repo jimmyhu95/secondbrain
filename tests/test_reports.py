@@ -1,0 +1,41 @@
+import json
+import unittest
+
+from memory_learner.reports import render_markdown_report, report_to_json
+
+
+class ReportsTest(unittest.TestCase):
+    def test_renders_report_without_sensitive_values(self):
+        report = {
+            "date": "2026-07-06",
+            "window_hours": 24,
+            "input_count": 1,
+            "saved": [
+                {
+                    "scope": "global:user-preferences",
+                    "type": "preference",
+                    "content": "pref",
+                    "confidence": 0.91,
+                }
+            ],
+            "review": [{"reason": "secret-like field", "content": "token=abc"}],
+            "rejected": [{"reason": "bearer token", "content": "Authorization: Bearer abc"}],
+            "startup_digest": ["Agent must verify server state."],
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Daily Learning Report", md)
+        self.assertIn("global:user-preferences", md)
+        self.assertIn("Agent Startup Digest", md)
+        self.assertNotIn("token=abc", md)
+        self.assertNotIn("Bearer abc", md)
+
+    def test_json_report_is_serializable(self):
+        payload = report_to_json({"date": "2026-07-06", "saved": []})
+
+        self.assertEqual(json.loads(payload)["date"], "2026-07-06")
+
+
+if __name__ == "__main__":
+    unittest.main()

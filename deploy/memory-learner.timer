@@ -1,0 +1,10 @@
+[Unit]
+Description=Run private Supermemory daily learner every day
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+Unit=memory-learner.service
+
+[Install]
+WantedBy=timers.target
