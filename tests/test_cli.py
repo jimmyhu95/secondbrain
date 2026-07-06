@@ -1,4 +1,4 @@
-import subprocess
+﻿import subprocess
 import sys
 import unittest
 
@@ -6,7 +6,7 @@ import unittest
 class CliTest(unittest.TestCase):
     def test_help_mentions_run_once(self):
         result = subprocess.run(
-            [sys.executable, "-m", "memory_learner", "--help"],
+            [sys.executable, "-m", "mymemory_learner", "--help"],
             text=True,
             capture_output=True,
             check=False,

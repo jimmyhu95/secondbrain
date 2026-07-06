@@ -1,4 +1,4 @@
-# 私有 Supermemory 与每日学习系统使用手册
+﻿# 私有 Mymemory 与每日学习系统使用手册
 
 更新时间：2026-07-06
 
@@ -6,8 +6,8 @@
 
 - MCP 地址：`{{MCP_URL}}`
 - Memory Admin：`https://memory.megacube.top`
-- 每日学习报告目录：`/opt/supermemory/learning/reports/`
-- 每日学习定时器：`memory-learner.timer`，每天服务器时间 03:30 运行
+- 每日学习报告目录：`/opt/mymemory/learning/reports/`
+- 每日学习定时器：`mymemory-learner.timer`，每天服务器时间 03:30 运行
 
 ## 2. 认证 Token
 
@@ -20,12 +20,12 @@ Authorization: Bearer {{MCP_BEARER_TOKEN}}
 
 ## 3. 用户怎么使用
 
-会话不会自动上传。只有你明确要求时，agent 才应该把本次会话提炼成 `session_summary.v1` 并保存到 Supermemory。
+会话不会自动上传。只有你明确要求时，agent 才应该把本次会话提炼成 `session_summary.v1` 并保存到 Mymemory。
 
 推荐在会话结束时这样说：
 
 ```text
-请把本次会话中可复用的结论提炼为 session_summary.v1，并保存到 private-supermemory。
+请把本次会话中可复用的结论提炼为 session_summary.v1，并保存到 mymemory。
 scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences。
 不要保存完整对话、敏感凭据或临时日志。
 ```
@@ -98,7 +98,7 @@ global:agent-rules
 ```json
 {
   "mcpServers": {
-    "private-supermemory": {
+    "mymemory": {
       "type": "http",
       "url": "{{MCP_URL}}",
       "headers": {
@@ -112,10 +112,10 @@ global:agent-rules
 ## 6. 运维命令
 
 ```bash
-sudo systemctl status memory-learner.timer --no-pager
-sudo systemctl start memory-learner.service
-sudo journalctl -u memory-learner.service -n 80 --no-pager
-ls -lah /opt/supermemory/learning/reports/
+sudo systemctl status mymemory-learner.timer --no-pager
+sudo systemctl start mymemory-learner.service
+sudo journalctl -u mymemory-learner.service -n 80 --no-pager
+ls -lah /opt/mymemory/learning/reports/
 ```
 
 当前 learner 使用的模型配置：
@@ -127,7 +127,7 @@ OPENAI_MODEL={{OPENAI_MODEL}}
 
 ## 7. 已验证状态
 
-- Docker 镜像：`memory-learner:latest`
+- Docker 镜像：`mymemory-learner:latest`
 - systemd timer：enabled / active
 - 下一次自动运行：每天 03:30 CST
 - 真实 smoke test：service 退出 0，模型无错误，MCP save/recall 成功，测试记忆已清理

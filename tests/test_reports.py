@@ -1,7 +1,7 @@
-import json
+﻿import json
 import unittest
 
-from memory_learner.reports import render_markdown_report, report_to_json
+from mymemory_learner.reports import render_markdown_report, report_to_json
 
 
 class ReportsTest(unittest.TestCase):

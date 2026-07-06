@@ -1,10 +1,10 @@
-import json
+﻿import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from memory_learner.config import LearnerConfig
-from memory_learner.learner import MemoryLearner
+from mymemory_learner.config import LearnerConfig
+from mymemory_learner.learner import MemoryLearner
 
 
 class FakeMcp:

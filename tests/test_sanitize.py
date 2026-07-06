@@ -1,6 +1,6 @@
-import unittest
+﻿import unittest
 
-from memory_learner.sanitize import redact_sensitive, sensitivity_reasons
+from mymemory_learner.sanitize import redact_sensitive, sensitivity_reasons
 
 
 class SanitizeTest(unittest.TestCase):

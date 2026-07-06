@@ -1,13 +1,13 @@
-# Daily Memory Learning System Design
+﻿# Daily Memory Learning System Design
 
 日期：2026-07-06
 
 ## 背景
 
-当前私有 Supermemory 已部署在云服务器上，并通过公开 MCP 地址供本机和其他终端 agent 使用。现有能力包括：
+当前私有 Mymemory 已部署在云服务器上，并通过公开 MCP 地址供本机和其他终端 agent 使用。现有能力包括：
 
-- Supermemory API：存储、检索、embedding、文档处理。
-- Supermemory MCP wrapper：提供 `save`、`recall`、`forget`、`document_*` 等工具。
+- Mymemory API：存储、检索、embedding、文档处理。
+- Mymemory MCP wrapper：提供 `save`、`recall`、`forget`、`document_*` 等工具。
 - 软 `scope` 分类：`save(content, scope)` 将记忆保存到默认索引并附加内部 scope marker；`recall(query, scope)` 检索后过滤同 scope 结果。
 - 跨端入口：不同 agent 通过同一个 MCP 地址读写同一套私有记忆库。
 
@@ -15,7 +15,7 @@
 
 ## 目标
 
-1. 每次会话结束后，由用户自行判断是否需要沉淀长期记忆；只有在用户明确要求时，agent 才精炼会话摘要并上传到 Supermemory，而不是上传完整对话。
+1. 每次会话结束后，由用户自行判断是否需要沉淀长期记忆；只有在用户明确要求时，agent 才精炼会话摘要并上传到 Mymemory，而不是上传完整对话。
 2. 每日后台 learner 异步读取上一日摘要，进行反思、提炼、去重、脱敏、分类和冲突检测。
 3. 使用 LangMem 的后台学习思想：把记忆形成放到会话外异步执行。
 4. 使用 Letta 的 memory blocks 思想：维护稳定的用户画像、用户偏好和 agent 协作规则。
@@ -29,7 +29,7 @@
 - 不自动抓取完整聊天记录。
 - 不把 token、password、cookie、私钥等敏感凭据写入记忆库。
 - 不在当前服务器上引入 Neo4j、Zep Server 或完整 Graphiti 生产栈。
-- 不修改 Supermemory 核心存储和 embedding 逻辑。
+- 不修改 Mymemory 核心存储和 embedding 逻辑。
 - 不把每日 learner 放在请求热路径中影响 agent 实时响应。
 
 ## 总体架构
@@ -39,15 +39,15 @@
   |
   | 用户明确要求后：生成结构化 session summary
   v
-private-supermemory MCP
+mymemory MCP
   |
   | save(scope=session:<id> / project:<name>)
   v
-Supermemory 默认索引
+Mymemory 默认索引
   |
-  | 每日 03:30 memory-learner 异步读取上一日摘要
+  | 每日 03:30 mymemory-learner 异步读取上一日摘要
   v
-memory-learner 容器
+mymemory-learner 容器
   |
   | 提炼、去重、脱敏、分类、冲突检测、memify
   v
@@ -55,7 +55,7 @@ memory-learner 容器
   |
   | save(scope=global:* / project:* / topic:* / client:*)
   v
-Supermemory 私有记忆库
+Mymemory 私有记忆库
   |
   | 新会话开始：agent recall 相关 scope
   v
@@ -84,12 +84,12 @@ project:<项目名>
   "agent": "codex",
   "started_at": "2026-07-06T14:00:00+08:00",
   "ended_at": "2026-07-06T15:20:00+08:00",
-  "scopes": ["project:private-supermemory", "global:user-preferences"],
-  "user_goal": "升级私有 Supermemory，使其能每日后台学习并越来越懂用户。",
+  "scopes": ["project:mymemory", "global:user-preferences"],
+  "user_goal": "升级私有 Mymemory，使其能每日后台学习并越来越懂用户。",
   "decisions": [
     {
       "decision": "采用每日后台学习系统，而不是完整图谱生产栈。",
-      "reason": "当前服务器内存约 3.6GiB，不适合同时运行 Supermemory 和重型图数据库。"
+      "reason": "当前服务器内存约 3.6GiB，不适合同时运行 Mymemory 和重型图数据库。"
     }
   ],
   "facts": [
@@ -101,7 +101,7 @@ project:<项目名>
     "用户希望 agent 先验证线上状态，再下结论。"
   ],
   "agent_corrections": [
-    "不要默认认为 Supermemory 会每天自动学习。"
+    "不要默认认为 Mymemory 会每天自动学习。"
   ],
   "sensitive_exclusions": [
     "不要保存 token、password、cookie、私钥或完整日志。"
@@ -116,9 +116,9 @@ project:<项目名>
 }
 ```
 
-### 2. Memory Learner
+### 2. Mymemory Learner
 
-新增 `memory-learner` 容器，默认每天 03:30 运行一次。它可以由 systemd timer、cron 或 Docker one-shot job 触发。第一阶段使用定时 one-shot，避免长期占用内存。
+新增 `mymemory-learner` 容器，默认每天 03:30 运行一次。它可以由 systemd timer、cron 或 Docker one-shot job 触发。第一阶段使用定时 one-shot，避免长期占用内存。
 
 职责：
 
@@ -129,7 +129,7 @@ project:<项目名>
 - 对候选做去重、冲突检测和分类。
 - 更新 memory blocks。
 - 生成 daily-learning-report。
-- 将高置信、低敏感的结果保存回 Supermemory。
+- 将高置信、低敏感的结果保存回 Mymemory。
 - 将敏感、冲突、低置信内容写入 review 队列，不自动保存。
 
 资源约束：
@@ -137,12 +137,12 @@ project:<项目名>
 - 每日低峰运行。
 - 并发为 1。
 - 每次处理窗口默认为过去 24 小时。
-- 每次最多处理固定数量摘要，避免挤占 Supermemory API。
+- 每次最多处理固定数量摘要，避免挤占 Mymemory API。
 - 所有 LLM 调用超时、重试和限额都要可配置。
 
 ### 3. Memory Blocks
 
-使用 Letta 式 memory blocks 表达稳定画像。每个 block 既保存到 Supermemory，也在 learner 的本地状态中保留版本和来源。
+使用 Letta 式 memory blocks 表达稳定画像。每个 block 既保存到 Mymemory，也在 learner 的本地状态中保留版本和来源。
 
 推荐 blocks：
 
@@ -231,8 +231,8 @@ client:<客户名>
 每日生成两份报告：
 
 ```text
-/opt/supermemory/learning/reports/YYYY-MM-DD.md
-/opt/supermemory/learning/reports/YYYY-MM-DD.json
+/opt/mymemory/learning/reports/YYYY-MM-DD.md
+/opt/mymemory/learning/reports/YYYY-MM-DD.json
 ```
 
 Markdown 给用户读，JSON 给 agent 或后台读取。
@@ -248,7 +248,7 @@ Markdown 给用户读，JSON 给 agent 或后台读取。
 - agent 协作规则更新。
 - 项目画像更新。
 - 冲突和 superseded 处理。
-- 保存到 Supermemory 的 scope 明细。
+- 保存到 Mymemory 的 scope 明细。
 - Agent Startup Digest。
 
 报告不包含：
@@ -281,7 +281,7 @@ recall(query="当前项目事实、部署、决策、约束", scope="project:<�
 会话结束时，agent 不主动上传摘要。用户可以自行判断本次会话是否值得沉淀，并明确要求 agent 生成摘要和上传：
 
 ```text
-请把本次会话中可复用的结论提炼为 session summary，并保存到 private-supermemory。
+请把本次会话中可复用的结论提炼为 session summary，并保存到 mymemory。
 scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences。
 不要保存完整对话、敏感凭据或临时日志。
 ```
@@ -298,7 +298,7 @@ scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences
 
 ### 每日学习
 
-1. systemd timer 在 03:30 触发 `memory-learner`。
+1. systemd timer 在 03:30 触发 `mymemory-learner`。
 2. Learner 通过 MCP `recall` 或 API 查询上一日摘要。
 3. Learner 调用 LLM 生成候选记忆。
 4. Learner 执行敏感信息过滤。
@@ -328,7 +328,7 @@ scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences
 新增目录：
 
 ```text
-/opt/supermemory/learning/
+/opt/mymemory/learning/
   inbox/
   state/
   reports/
@@ -339,7 +339,7 @@ scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences
 新增服务：
 
 ```text
-memory-learner
+mymemory-learner
 ```
 
 运行方式：
@@ -365,7 +365,7 @@ LEARNER_DELETE_ENABLED=false
 LLM 策略：
 
 - 第一阶段复用服务器现有 OpenAI-compatible API 配置。
-- learner 与 Supermemory embedding 解耦。
+- learner 与 Mymemory embedding 解耦。
 - 若 LLM 不可用，learner 不保存新记忆，只写失败报告。
 
 ## 验收标准
@@ -378,7 +378,7 @@ LLM 策略：
 6. 敏感内容不会出现在保存结果或报告中。
 7. 冲突内容进入 review 队列。
 8. 错误 scope 不会污染其他项目。
-9. learner 失败不会影响现有 Supermemory API 和 MCP 服务。
+9. learner 失败不会影响现有 Mymemory API 和 MCP 服务。
 
 ## 阶段计划
 
@@ -394,7 +394,7 @@ LLM 策略：
 
 - 增加 review 文件。
 - 用户可查看待确认候选。
-- 确认后保存到 Supermemory。
+- 确认后保存到 Mymemory。
 
 ### Phase 3: Temporal State
 
@@ -423,4 +423,4 @@ LLM 策略：
 
 ## 决策
 
-采用推荐版“每日后台学习系统”。当前服务器暂不引入完整知识图谱数据库，先用 Supermemory + learner + memory blocks + 轻量时间线实现可审计、可回滚、跨端可用的长期记忆学习能力。
+采用推荐版“每日后台学习系统”。当前服务器暂不引入完整知识图谱数据库，先用 Mymemory + learner + memory blocks + 轻量时间线实现可审计、可回滚、跨端可用的长期记忆学习能力。

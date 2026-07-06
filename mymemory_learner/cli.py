@@ -1,4 +1,4 @@
-import argparse
+﻿import argparse
 import json
 
 from .config import LearnerConfig
@@ -6,7 +6,7 @@ from .learner import MemoryLearner
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="memory_learner")
+    parser = argparse.ArgumentParser(prog="mymemory_learner")
     subparsers = parser.add_subparsers(dest="command")
     run_once = subparsers.add_parser("run-once", help="run one daily learning pass")
     run_once.add_argument("--dry-run", action="store_true", help="write reports without saving memories")

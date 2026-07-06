@@ -1,35 +1,35 @@
-# Daily Memory Learner Implementation Plan
+﻿# Daily Mymemory Learner Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build and deploy a one-shot daily memory learner that reads user-approved session summaries, distills safe long-term memory candidates, writes daily reports, and saves high-confidence memories back to private Supermemory.
+**Goal:** Build and deploy a one-shot daily Mymemory learner that reads user-approved session summaries, distills safe long-term memory candidates, writes daily reports, and saves high-confidence memories back to Mymemory.
 
-**Architecture:** Add a small Python standard-library service under `memory_learner/`. It talks to the existing public MCP endpoint for recall/save, uses an OpenAI-compatible chat completions endpoint for distillation, writes local state/reports/review files, and runs as a Docker one-shot triggered by a systemd timer.
+**Architecture:** Add a small Python standard-library service under `mymemory_learner/`. It talks to the existing public MCP endpoint for recall/save, uses an OpenAI-compatible chat completions endpoint for distillation, writes local state/reports/review files, and runs as a Docker one-shot triggered by a systemd timer.
 
-**Tech Stack:** Python 3.12 standard library, `unittest`, Docker, systemd timer, existing Supermemory MCP HTTP JSON-RPC.
+**Tech Stack:** Python 3.12 standard library, `unittest`, Docker, systemd timer, existing Mymemory MCP HTTP JSON-RPC.
 
 ---
 
 ## File Map
 
-- Create `memory_learner/config.py`: environment parsing and path creation.
-- Create `memory_learner/mcp_client.py`: JSON-RPC client for MCP `tools/call`.
-- Create `memory_learner/sanitize.py`: sensitive content detection and redaction.
-- Create `memory_learner/llm.py`: OpenAI-compatible chat completions client.
-- Create `memory_learner/reports.py`: Markdown/JSON report rendering.
-- Create `memory_learner/learner.py`: orchestration for loading summaries, distilling candidates, review routing, saving memories.
-- Create `memory_learner/cli.py`: `run-once` command.
-- Create `memory_learner/__main__.py`: module entrypoint.
+- Create `mymemory_learner/config.py`: environment parsing and path creation.
+- Create `mymemory_learner/mcp_client.py`: JSON-RPC client for MCP `tools/call`.
+- Create `mymemory_learner/sanitize.py`: sensitive content detection and redaction.
+- Create `mymemory_learner/llm.py`: OpenAI-compatible chat completions client.
+- Create `mymemory_learner/reports.py`: Markdown/JSON report rendering.
+- Create `mymemory_learner/learner.py`: orchestration for loading summaries, distilling candidates, review routing, saving memories.
+- Create `mymemory_learner/cli.py`: `run-once` command.
+- Create `mymemory_learner/__main__.py`: module entrypoint.
 - Create `tests/test_sanitize.py`, `tests/test_reports.py`, `tests/test_learner.py`: TDD coverage.
-- Create `Dockerfile.memory-learner`: container image.
-- Create `deploy/memory-learner.env.example`: non-secret environment reference.
-- Create `deploy/memory-learner.service`, `deploy/memory-learner.timer`: systemd units.
-- Create `docs/memory-learner-usage.md`: user and agent operation notes.
+- Create `Dockerfile.mymemory-learner`: container image.
+- Create `deploy/mymemory-learner.env.example`: non-secret environment reference.
+- Create `deploy/mymemory-learner.service`, `deploy/mymemory-learner.timer`: systemd units.
+- Create `docs/mymemory-learner-usage.md`: user and agent operation notes.
 
 ## Task 1: Sensitive Content Guard
 
 **Files:**
-- Create: `memory_learner/sanitize.py`
+- Create: `mymemory_learner/sanitize.py`
 - Test: `tests/test_sanitize.py`
 
 - [ ] **Step 1: Write the failing tests**
@@ -37,7 +37,7 @@
 ```python
 import unittest
 
-from memory_learner.sanitize import redact_sensitive, sensitivity_reasons
+from mymemory_learner.sanitize import redact_sensitive, sensitivity_reasons
 
 
 class SanitizeTest(unittest.TestCase):
@@ -64,11 +64,11 @@ if __name__ == "__main__":
 
 Run: `python -m unittest tests.test_sanitize -v`
 
-Expected: FAIL because `memory_learner.sanitize` does not exist.
+Expected: FAIL because `mymemory_learner.sanitize` does not exist.
 
 - [ ] **Step 3: Implement minimal sanitizer**
 
-Create `memory_learner/sanitize.py` with regex-based redaction for key/token/password/cookie/secret/private_key and bearer tokens.
+Create `mymemory_learner/sanitize.py` with regex-based redaction for key/token/password/cookie/secret/private_key and bearer tokens.
 
 - [ ] **Step 4: Run the test to verify GREEN**
 
@@ -79,7 +79,7 @@ Expected: 2 tests pass.
 ## Task 2: Report Rendering
 
 **Files:**
-- Create: `memory_learner/reports.py`
+- Create: `mymemory_learner/reports.py`
 - Test: `tests/test_reports.py`
 
 - [ ] **Step 1: Write the failing tests**
@@ -88,7 +88,7 @@ Expected: 2 tests pass.
 import json
 import unittest
 
-from memory_learner.reports import render_markdown_report, report_to_json
+from mymemory_learner.reports import render_markdown_report, report_to_json
 
 
 class ReportsTest(unittest.TestCase):
@@ -122,7 +122,7 @@ if __name__ == "__main__":
 
 Run: `python -m unittest tests.test_reports -v`
 
-Expected: FAIL because `memory_learner.reports` does not exist.
+Expected: FAIL because `mymemory_learner.reports` does not exist.
 
 - [ ] **Step 3: Implement report renderer**
 
@@ -137,10 +137,10 @@ Expected: 2 tests pass.
 ## Task 3: Learner Orchestration
 
 **Files:**
-- Create: `memory_learner/config.py`
-- Create: `memory_learner/mcp_client.py`
-- Create: `memory_learner/llm.py`
-- Create: `memory_learner/learner.py`
+- Create: `mymemory_learner/config.py`
+- Create: `mymemory_learner/mcp_client.py`
+- Create: `mymemory_learner/llm.py`
+- Create: `mymemory_learner/learner.py`
 - Test: `tests/test_learner.py`
 
 - [ ] **Step 1: Write the failing orchestration tests**
@@ -199,17 +199,17 @@ Expected: orchestration tests pass.
 ## Task 4: CLI and Container Assets
 
 **Files:**
-- Create: `memory_learner/cli.py`
-- Create: `memory_learner/__main__.py`
-- Create: `Dockerfile.memory-learner`
-- Create: `deploy/memory-learner.env.example`
-- Create: `deploy/memory-learner.service`
-- Create: `deploy/memory-learner.timer`
+- Create: `mymemory_learner/cli.py`
+- Create: `mymemory_learner/__main__.py`
+- Create: `Dockerfile.mymemory-learner`
+- Create: `deploy/mymemory-learner.env.example`
+- Create: `deploy/mymemory-learner.service`
+- Create: `deploy/mymemory-learner.timer`
 - Test: `tests/test_cli.py`
 
 - [ ] **Step 1: Write failing CLI test**
 
-The test should run `python -m memory_learner --help` and expect exit code 0 with `run-once` in stdout.
+The test should run `python -m mymemory_learner --help` and expect exit code 0 with `run-once` in stdout.
 
 - [ ] **Step 2: Run RED**
 
@@ -219,14 +219,14 @@ Expected: FAIL before CLI exists.
 
 - [ ] **Step 3: Implement CLI**
 
-`python -m memory_learner run-once` should execute the learner. `--dry-run` should override env dry-run.
+`python -m mymemory_learner run-once` should execute the learner. `--dry-run` should override env dry-run.
 
 - [ ] **Step 4: Add deployment files**
 
 Systemd service should run:
 
 ```ini
-ExecStart=/usr/bin/docker run --rm --name memory-learner --env-file /opt/supermemory/learning/memory-learner.env -v /opt/supermemory/learning:/data/learning memory-learner:latest run-once
+ExecStart=/usr/bin/docker run --rm --name mymemory-learner --env-file /opt/mymemory/learning/mymemory-learner.env -v /opt/mymemory/learning:/data/learning mymemory-learner:latest run-once
 ```
 
 Timer should run daily at 03:30 Asia/Shanghai server time.
@@ -254,35 +254,35 @@ Run:
 ```powershell
 $env:LEARNER_DATA_DIR="$PWD\.tmp-learning"
 $env:LEARNER_DRY_RUN="true"
-python -m memory_learner run-once --dry-run
+python -m mymemory_learner run-once --dry-run
 ```
 
 Expected: report files are created and no MCP save is attempted if credentials are absent.
 
 - [ ] **Step 3: Build Docker image**
 
-Run: `docker build -f Dockerfile.memory-learner -t memory-learner:local .`
+Run: `docker build -f Dockerfile.mymemory-learner -t mymemory-learner:local .`
 
 Expected: image builds.
 
 ## Task 6: Deploy to Server
 
-**Files:** deployment artifact upload, remote `/opt/supermemory/learning`.
+**Files:** deployment artifact upload, remote `/opt/mymemory/learning`.
 
 - [ ] **Step 1: Backup remote learning directory if present**
 
-Create timestamped backup under `/opt/supermemory/backups/`.
+Create timestamped backup under `/opt/mymemory/backups/`.
 
 - [ ] **Step 2: Upload source and deployment files**
 
-Upload `memory_learner/`, `Dockerfile.memory-learner`, and `deploy/` into `/opt/supermemory/learning/app`.
+Upload `mymemory_learner/`, `Dockerfile.mymemory-learner`, and `deploy/` into `/opt/mymemory/learning/app`.
 
-- [ ] **Step 3: Create `/opt/supermemory/learning/memory-learner.env`**
+- [ ] **Step 3: Create `/opt/mymemory/learning/mymemory-learner.env`**
 
-Populate from current Supermemory `.env` without printing secrets:
+Populate from current Mymemory `.env` without printing secrets:
 
 - `MCP_URL=https://mcp.megacube.top/`
-- `MCP_BEARER_TOKEN` from `supermemory-mcp` env
+- `MCP_BEARER_TOKEN` from `mymemory-mcp` env
 - `OPENAI_BASE_URL`
 - `OPENAI_API_KEY`
 - `OPENAI_MODEL`
@@ -290,7 +290,7 @@ Populate from current Supermemory `.env` without printing secrets:
 
 - [ ] **Step 4: Build remote Docker image**
 
-Run: `docker build -f Dockerfile.memory-learner -t memory-learner:latest .`
+Run: `docker build -f Dockerfile.mymemory-learner -t mymemory-learner:latest .`
 
 - [ ] **Step 5: Install systemd service and timer**
 
@@ -298,13 +298,13 @@ Copy unit files to `/etc/systemd/system/`, reload daemon, enable timer.
 
 - [ ] **Step 6: Run server dry-run**
 
-Run: `systemctl start memory-learner.service` with `LEARNER_DRY_RUN=true` first or `docker run` one-shot dry-run.
+Run: `systemctl start mymemory-learner.service` with `LEARNER_DRY_RUN=true` first or `docker run` one-shot dry-run.
 
 Expected: report files created, service exits 0.
 
 - [ ] **Step 7: Run one real controlled test**
 
-Put a synthetic session summary in `/opt/supermemory/learning/inbox/`, run service once, confirm:
+Put a synthetic session summary in `/opt/mymemory/learning/inbox/`, run service once, confirm:
 
 - report created;
 - high-confidence safe memory saved;
@@ -314,7 +314,7 @@ Put a synthetic session summary in `/opt/supermemory/learning/inbox/`, run servi
 ## Task 7: Final Verification and Documentation
 
 **Files:**
-- Create: `docs/memory-learner-usage.md`
+- Create: `docs/mymemory-learner-usage.md`
 
 - [ ] **Step 1: Document user workflow**
 
@@ -325,8 +325,8 @@ Include user-controlled session summary upload wording.
 Run:
 
 ```bash
-systemctl status memory-learner.timer --no-pager
-systemctl list-timers --all | grep memory-learner
+systemctl status mymemory-learner.timer --no-pager
+systemctl list-timers --all | grep mymemory-learner
 ```
 
 Expected: timer enabled with next run at 03:30.
