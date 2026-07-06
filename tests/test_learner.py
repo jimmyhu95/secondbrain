@@ -8,35 +8,12 @@ from memory_learner.learner import MemoryLearner
 
 
 class FakeMcp:
-    def __init__(self):
+    def __init__(self, remote_results=None):
         self.saved = []
+        self.remote_results = remote_results if remote_results is not None else {"results": []}
 
     def recall(self, query, scope=None):
-        return {
-            "results": [
-                {
-                    "documentId": "remote-1",
-                    "chunks": [
-                        {
-                            "content": json.dumps(
-                                {
-                                    "schema": "session_summary.v1",
-                                    "session_id": "remote-session",
-                                    "candidate_memories": [
-                                        {
-                                            "type": "rule",
-                                            "scope": "global:agent-rules",
-                                            "content": "Agent should verify server state before claiming deployment success.",
-                                            "confidence": 0.91,
-                                        }
-                                    ],
-                                }
-                            )
-                        }
-                    ],
-                }
-            ]
-        }
+        return self.remote_results
 
     def save(self, content, scope):
         self.saved.append({"content": content, "scope": scope})
@@ -65,6 +42,16 @@ class FakeLlm:
                 "confidence": 0.2,
             },
         ]
+
+
+class EmptyLlm:
+    def distill(self, summaries):
+        return []
+
+
+class FailingLlm:
+    def distill(self, summaries):
+        raise RuntimeError("provider unavailable")
 
 
 class MemoryLearnerTest(unittest.TestCase):
@@ -108,6 +95,12 @@ class MemoryLearnerTest(unittest.TestCase):
 
     def test_dry_run_does_not_save(self):
         with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps({"schema": "session_summary.v1", "session_id": "local"}),
+                encoding="utf-8",
+            )
             mcp = FakeMcp()
             learner = MemoryLearner(self.make_config(tmp, dry_run=True), mcp=mcp, llm=FakeLlm())
 
@@ -130,6 +123,89 @@ class MemoryLearnerTest(unittest.TestCase):
             report = learner.run_once()
 
             self.assertGreaterEqual(report["input_count"], 1)
+
+    def test_uses_candidate_memories_from_summary_without_llm_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "session_id": "local",
+                        "candidate_memories": [
+                            {
+                                "type": "preference",
+                                "scope": "global:user-preferences",
+                                "content": "User prefers user-controlled memory uploads.",
+                                "confidence": 0.9,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mcp = FakeMcp()
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertIn("user-controlled memory uploads", mcp.saved[0]["content"])
+            self.assertEqual(len(report["errors"]), 0)
+
+    def test_uses_remote_session_summary_candidate_memories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote_results = {
+                "results": [
+                    {
+                        "documentId": "remote-1",
+                        "chunks": [
+                            {
+                                "content": json.dumps(
+                                    {
+                                        "schema": "session_summary.v1",
+                                        "session_id": "remote-session",
+                                        "candidate_memories": [
+                                            {
+                                                "type": "rule",
+                                                "scope": "global:agent-rules",
+                                                "content": "Agent should verify server state before claiming deployment success.",
+                                                "confidence": 0.91,
+                                            }
+                                        ],
+                                    }
+                                )
+                            }
+                        ],
+                    }
+                ]
+            }
+            mcp = FakeMcp(remote_results=remote_results)
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertEqual(mcp.saved[0]["scope"], "global:agent-rules")
+            self.assertIn("verify server state", mcp.saved[0]["content"])
+            self.assertEqual(report["input_count"], 1)
+
+    def test_llm_failure_writes_error_report_without_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps({"schema": "session_summary.v1", "session_id": "local"}),
+                encoding="utf-8",
+            )
+            learner = MemoryLearner(self.make_config(tmp, dry_run=True), mcp=FakeMcp(), llm=FailingLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["saved"], [])
+            self.assertEqual(report["errors"], ["provider unavailable"])
+            self.assertTrue((Path(tmp) / "reports" / f"{report['date']}.json").exists())
 
 
 if __name__ == "__main__":

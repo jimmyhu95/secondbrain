@@ -17,8 +17,14 @@ class MemoryLearner:
     def run_once(self):
         self.config.ensure_dirs()
         summaries = self._load_summaries()
-        candidates = self.llm.distill(summaries) if summaries else []
-        report = self._route_candidates(summaries, candidates)
+        candidates = _candidate_memories_from_summaries(summaries)
+        errors = []
+        if summaries:
+            try:
+                candidates.extend(self.llm.distill(summaries))
+            except Exception as exc:
+                errors.append(str(exc))
+        report = self._route_candidates(summaries, candidates, errors)
         self._write_outputs(report)
         return report
 
@@ -53,13 +59,14 @@ class MemoryLearner:
                     remote.append(parsed)
         return remote
 
-    def _route_candidates(self, summaries, candidates):
+    def _route_candidates(self, summaries, candidates, errors):
         today = datetime.now().strftime("%Y-%m-%d")
         report = {
             "date": today,
             "window_hours": self.config.window_hours,
             "input_count": len(summaries),
             "dry_run": self.config.dry_run,
+            "errors": errors,
             "saved": [],
             "review": [],
             "rejected": [],
@@ -138,3 +145,14 @@ def _parse_json_object(value):
         return json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
+
+
+def _candidate_memories_from_summaries(summaries):
+    candidates = []
+    for summary in summaries:
+        if not isinstance(summary, dict):
+            continue
+        for candidate in summary.get("candidate_memories", []) or []:
+            if isinstance(candidate, dict):
+                candidates.append(candidate)
+    return candidates
