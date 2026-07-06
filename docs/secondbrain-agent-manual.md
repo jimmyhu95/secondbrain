@@ -1,4 +1,4 @@
-﻿# 私有 Mymemory 与每日学习系统使用手册
+﻿# 私有 SecondBrain 与每日学习系统使用手册
 
 更新时间：2026-07-06
 
@@ -6,26 +6,26 @@
 
 - MCP 地址：`{{MCP_URL}}`
 - Memory Admin：`https://memory.megacube.top`
-- 每日学习报告目录：`/opt/mymemory/learning/reports/`
-- 每日学习定时器：`mymemory-learner.timer`，每天服务器时间 03:30 运行
+- 每日学习报告目录：`/opt/secondbrain/learning/reports/`
+- 每日学习定时器：`secondbrain-learner.timer`，每天服务器时间 03:30 运行
 
 ## 2. 认证 Token
 
 > 只给本机和可信 agent 配置使用，不要粘贴到公开聊天、日志、截图或代码仓库。
 
 ```text
-MCP_BEARER_TOKEN={{MCP_BEARER_TOKEN}}
+SECONDBRAIN_MCP_TOKEN={{MCP_BEARER_TOKEN}}
 Authorization: Bearer {{MCP_BEARER_TOKEN}}
 ```
 
 ## 3. 用户怎么使用
 
-会话不会自动上传。只有你明确要求时，agent 才应该把本次会话提炼成 `session_summary.v1` 并保存到 Mymemory。
+会话不会自动上传。只有你明确要求时，agent 才应该把本次会话提炼成 `session_summary.v1` 并保存到 SecondBrain。
 
 推荐在会话结束时这样说：
 
 ```text
-请把本次会话中可复用的结论提炼为 session_summary.v1，并保存到 mymemory。
+请把本次会话中可复用的结论提炼为 session_summary.v1，并保存到 secondbrain。
 scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences。
 不要保存完整对话、敏感凭据或临时日志。
 ```
@@ -98,12 +98,10 @@ global:agent-rules
 ```json
 {
   "mcpServers": {
-    "mymemory": {
+    "secondbrain": {
       "type": "http",
       "url": "{{MCP_URL}}",
-      "headers": {
-        "Authorization": "Bearer {{MCP_BEARER_TOKEN}}"
-      }
+      "bearer_token_env_var": "SECONDBRAIN_MCP_TOKEN"
     }
   }
 }
@@ -112,10 +110,10 @@ global:agent-rules
 ## 6. 运维命令
 
 ```bash
-sudo systemctl status mymemory-learner.timer --no-pager
-sudo systemctl start mymemory-learner.service
-sudo journalctl -u mymemory-learner.service -n 80 --no-pager
-ls -lah /opt/mymemory/learning/reports/
+sudo systemctl status secondbrain-learner.timer --no-pager
+sudo systemctl start secondbrain-learner.service
+sudo journalctl -u secondbrain-learner.service -n 80 --no-pager
+ls -lah /opt/secondbrain/learning/reports/
 ```
 
 当前 learner 使用的模型配置：
@@ -127,7 +125,7 @@ OPENAI_MODEL={{OPENAI_MODEL}}
 
 ## 7. 已验证状态
 
-- Docker 镜像：`mymemory-learner:latest`
+- Docker 镜像：`secondbrain-learner:latest`
 - systemd timer：enabled / active
 - 下一次自动运行：每天 03:30 CST
 - 真实 smoke test：service 退出 0，模型无错误，MCP save/recall 成功，测试记忆已清理

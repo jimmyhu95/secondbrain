@@ -1,10 +1,10 @@
 ﻿[Unit]
-Description=Run Mymemory daily learner every day
+Description=Run SecondBrain daily learner every day
 
 [Timer]
 OnCalendar=*-*-* 03:30:00
 Persistent=true
-Unit=mymemory-learner.service
+Unit=secondbrain-learner.service
 
 [Install]
 WantedBy=timers.target

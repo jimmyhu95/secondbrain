@@ -1,0 +1,10 @@
+﻿[Unit]
+Description=SecondBrain daily learner
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/secondbrain/learning/app
+ExecStart=/usr/bin/docker run --rm --name secondbrain-learner --env-file /opt/secondbrain/learning/secondbrain-learner.env -v /opt/secondbrain/learning:/data/learning secondbrain-learner:latest run-once
+TimeoutStartSec=900

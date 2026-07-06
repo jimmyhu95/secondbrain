@@ -1,0 +1,8 @@
+﻿FROM python:3.12-slim
+
+WORKDIR /app
+COPY secondbrain_learner ./secondbrain_learner
+
+ENV PYTHONUNBUFFERED=1
+ENTRYPOINT ["python", "-m", "secondbrain_learner"]
+CMD ["run-once"]

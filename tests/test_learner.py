@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mymemory_learner.config import LearnerConfig
-from mymemory_learner.learner import MemoryLearner
+from secondbrain_learner.config import LearnerConfig
+from secondbrain_learner.learner import MemoryLearner
 
 
 class FakeMcp:

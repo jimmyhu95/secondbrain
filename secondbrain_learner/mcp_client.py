@@ -45,13 +45,13 @@ class McpClient:
             return text
 
     def save(self, content, scope):
-        return self.call_tool("save", {"content": content, "scope": scope})
+        return self.call_tool("secondbrain_save", {"content": content, "scope": scope})
 
     def recall(self, query, scope=None):
         args = {"query": query}
         if scope:
             args["scope"] = scope
-        return self.call_tool("recall", args)
+        return self.call_tool("secondbrain_recall", args)
 
     def document_list(self):
-        return self.call_tool("document_list", {})
+        return self.call_tool("secondbrain_document_list", {})

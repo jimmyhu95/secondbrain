@@ -6,7 +6,7 @@ import unittest
 class CliTest(unittest.TestCase):
     def test_help_mentions_run_once(self):
         result = subprocess.run(
-            [sys.executable, "-m", "mymemory_learner", "--help"],
+            [sys.executable, "-m", "secondbrain_learner", "--help"],
             text=True,
             capture_output=True,
             check=False,

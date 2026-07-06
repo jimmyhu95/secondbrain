@@ -1,7 +1,7 @@
 ﻿import json
 import unittest
 
-from mymemory_learner.reports import render_markdown_report, report_to_json
+from secondbrain_learner.reports import render_markdown_report, report_to_json
 
 
 class ReportsTest(unittest.TestCase):
