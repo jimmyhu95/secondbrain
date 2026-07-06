@@ -15,7 +15,7 @@
 
 ## 目标
 
-1. 每次会话结束后，agent 将精炼后的会话摘要上传到 Supermemory，而不是上传完整对话。
+1. 每次会话结束后，由用户自行判断是否需要沉淀长期记忆；只有在用户明确要求时，agent 才精炼会话摘要并上传到 Supermemory，而不是上传完整对话。
 2. 每日后台 learner 异步读取上一日摘要，进行反思、提炼、去重、脱敏、分类和冲突检测。
 3. 使用 LangMem 的后台学习思想：把记忆形成放到会话外异步执行。
 4. 使用 Letta 的 memory blocks 思想：维护稳定的用户画像、用户偏好和 agent 协作规则。
@@ -37,7 +37,7 @@
 ```text
 本机/其他终端 Agent
   |
-  | 会话结束：生成结构化 session summary
+  | 用户明确要求后：生成结构化 session summary
   v
 private-supermemory MCP
   |
@@ -66,7 +66,7 @@ Supermemory 私有记忆库
 
 ### 1. Session Summary Contract
 
-会话结束时，agent 生成结构化摘要并通过 MCP `save` 上传。摘要是 learner 的主要输入。
+会话结束时是否生成摘要和上传，由用户自行判断。只有在用户明确要求“总结并保存到记忆库”时，agent 才生成结构化摘要并通过 MCP `save` 上传。摘要是 learner 的主要输入。
 
 推荐 scope：
 
@@ -278,21 +278,23 @@ recall(query="当前项目事实、部署、决策、约束", scope="project:<�
 不得在聊天中输出 token、password、cookie、私钥。
 ```
 
-会话结束时，agent 应提示用户或按规则生成摘要：
+会话结束时，agent 不主动上传摘要。用户可以自行判断本次会话是否值得沉淀，并明确要求 agent 生成摘要和上传：
 
 ```text
-本次会话可复用内容将被提炼为 session summary 并保存到 private-supermemory。
-不会保存完整对话、敏感凭据或临时日志。
+请把本次会话中可复用的结论提炼为 session summary，并保存到 private-supermemory。
+scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences。
+不要保存完整对话、敏感凭据或临时日志。
 ```
 
 ## 数据流
 
 ### 会话结束
 
-1. Agent 总结本次会话。
-2. Agent 生成 `session_summary.v1`。
-3. Agent 调用 MCP `save`。
-4. Summary 保存到 `session:*` scope。
+1. 用户判断本次会话是否值得沉淀为长期记忆。
+2. 用户明确要求 agent 总结并上传。
+3. Agent 生成 `session_summary.v1`。
+4. Agent 调用 MCP `save`。
+5. Summary 保存到 `session:*` scope，并按需另存到 `project:*` 或 `global:*` scope。
 
 ### 每日学习
 
