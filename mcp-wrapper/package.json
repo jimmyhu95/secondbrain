@@ -1,0 +1,11 @@
+{
+  "name": "secondbrain-mcp-wrapper",
+  "version": "0.2.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {}
+}
+

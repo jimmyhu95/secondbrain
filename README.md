@@ -1,0 +1,104 @@
+# SecondBrain Private Memory System
+
+SecondBrain is a private memory layer for agent workflows. It gives local and remote agents one shared MCP endpoint for recall/save operations, plus a daily learner that turns user-approved session summaries into cleaner long-term memories.
+
+The system is designed around one rule: conversations are not uploaded automatically. Agents save only distilled summaries when the user explicitly asks them to.
+
+## Components
+
+- `mcp-wrapper/`: HTTP MCP wrapper exposing `secondbrain_*` tools and hidden legacy aliases for older agents.
+- `secondbrain_learner/`: one-shot daily learner that reads approved summaries, filters sensitive content, writes reports, and saves high-confidence memories.
+- `deploy/`: sample environment and systemd units for running the learner as a timer.
+- `docs/`: user and agent operating manuals plus the original design/implementation notes.
+- `tests/`: Python unit tests for the learner.
+
+## MCP Tools
+
+`tools/list` exposes only the new SecondBrain tool names:
+
+- `secondbrain_recall`
+- `secondbrain_save`
+- `secondbrain_forget`
+- `secondbrain_profile`
+- `secondbrain_document_search`
+- `secondbrain_document_list`
+- `secondbrain_document_get`
+- `secondbrain_document_delete`
+- `secondbrain_document_reprocess`
+- `secondbrain_document_update_metadata`
+
+The wrapper still accepts legacy names such as `save`, `recall`, and `document_list` for compatibility, but new agents should use `secondbrain_*`.
+
+## Memory Workflow
+
+1. At session start, the agent calls `secondbrain_recall` for profile, preferences, agent rules, recent digest, and project scope.
+2. During the session, nothing is saved automatically.
+3. At session end, the user may ask the agent to produce a `session_summary.v1` summary.
+4. The agent calls `secondbrain_save(content, scope)` with the approved summary.
+5. The daily learner runs asynchronously, extracts high-confidence safe candidate memories, writes a report, and saves durable memories back to SecondBrain.
+
+## Configuration
+
+Copy the sample environment file and fill it with your own private values:
+
+```bash
+cp deploy/secondbrain-learner.env.example deploy/secondbrain-learner.env
+```
+
+Important variables:
+
+```text
+MCP_URL=https://your-secondbrain-mcp.example/
+MCP_BEARER_TOKEN=replace-with-server-token
+OPENAI_BASE_URL=https://your-openai-compatible-endpoint.example
+OPENAI_API_KEY=replace-with-provider-key
+OPENAI_MODEL=replace-with-model-name
+```
+
+Never commit real tokens, passwords, API keys, cookie values, private keys, or production `.env` files.
+
+## Local Checks
+
+Run Python tests:
+
+```bash
+python -m unittest discover -v
+```
+
+Run MCP wrapper tests:
+
+```bash
+node --test mcp-wrapper/server.test.js
+```
+
+Run the learner once in dry-run mode:
+
+```bash
+LEARNER_DRY_RUN=true python -m secondbrain_learner run-once
+```
+
+## Deployment Notes
+
+The included systemd units run the learner as a Docker one-shot:
+
+```bash
+sudo systemctl enable --now secondbrain-learner.timer
+sudo systemctl status secondbrain-learner.timer --no-pager
+```
+
+The MCP wrapper can be built separately:
+
+```bash
+docker build -t secondbrain-mcp-wrapper:latest mcp-wrapper
+```
+
+The core storage/API service is intentionally deployment-specific. Point `SECONDBRAIN_API_URL` or `SUPERMEMORY_API_URL` at your compatible backend.
+
+## Public Release Checklist
+
+- Replace all example domains with your own deployment values outside git.
+- Keep real `.env` files ignored.
+- Run the Python and Node test suites.
+- Scan the diff before pushing.
+- Choose a license before publishing as an open-source project.
+

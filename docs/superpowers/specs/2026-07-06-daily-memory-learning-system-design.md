@@ -1,4 +1,4 @@
-﻿# Daily Memory Learning System Design
+# Daily Memory Learning System Design
 
 日期：2026-07-06
 
@@ -93,7 +93,7 @@ project:<项目名>
     }
   ],
   "facts": [
-    "私有 MCP 地址为 https://mcp.megacube.top/。",
+    "私有 MCP 地址为 https://your-secondbrain-mcp.example/。",
     "当前 scope 分类采用 MCP wrapper 软 marker。"
   ],
   "preference_signals": [
@@ -352,7 +352,7 @@ secondbrain-learner
 环境变量：
 
 ```text
-MCP_URL=https://mcp.megacube.top/
+MCP_URL=https://your-secondbrain-mcp.example/
 MCP_BEARER_TOKEN=<server secret>
 LEARNER_WINDOW_HOURS=24
 LEARNER_MAX_SUMMARIES=50

@@ -28,7 +28,7 @@ class LearnerConfig:
     @classmethod
     def from_env(cls):
         return cls(
-            mcp_url=os.getenv("MCP_URL", "https://mcp.megacube.top/").rstrip("/") + "/",
+            mcp_url=os.getenv("MCP_URL", "http://127.0.0.1:8788/").rstrip("/") + "/",
             mcp_bearer_token=os.getenv("MCP_BEARER_TOKEN", ""),
             openai_base_url=os.getenv("OPENAI_BASE_URL", "").rstrip("/"),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),

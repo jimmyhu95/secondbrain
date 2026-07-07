@@ -1,4 +1,4 @@
-﻿# Daily SecondBrain Learner Implementation Plan
+# Daily SecondBrain Learner Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -42,11 +42,11 @@ from secondbrain_learner.sanitize import redact_sensitive, sensitivity_reasons
 
 class SanitizeTest(unittest.TestCase):
     def test_redacts_common_secret_shapes(self):
-        text = "token=abc123 OPENAI_API_KEY=sk-test password: hunter2 cookie=session"
+        text = "token=abc123 OPENAI_API_KEY=example-api-key-value password: example-password cookie=example-cookie-value"
         redacted = redact_sensitive(text)
         self.assertNotIn("abc123", redacted)
-        self.assertNotIn("sk-test", redacted)
-        self.assertNotIn("hunter2", redacted)
+        self.assertNotIn("example-api-key-value", redacted)
+        self.assertNotIn("example-password", redacted)
         self.assertIn("token=REDACTED", redacted)
         self.assertIn("OPENAI_API_KEY=REDACTED", redacted)
 
@@ -281,7 +281,7 @@ Upload `secondbrain_learner/`, `Dockerfile.secondbrain-learner`, and `deploy/` i
 
 Populate from current SecondBrain `.env` without printing secrets:
 
-- `MCP_URL=https://mcp.megacube.top/`
+- `MCP_URL=https://your-secondbrain-mcp.example/`
 - `MCP_BEARER_TOKEN` from `secondbrain-mcp` env
 - `OPENAI_BASE_URL`
 - `OPENAI_API_KEY`
@@ -336,7 +336,7 @@ Expected: timer enabled with next run at 03:30.
 Run:
 
 ```bash
-curl -fsS https://mcp.megacube.top/health
+curl -fsS https://your-secondbrain-mcp.example/health
 systemctl is-active jimmy-agents-backend.service
 ```
 

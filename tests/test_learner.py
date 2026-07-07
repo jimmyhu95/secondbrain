@@ -32,7 +32,7 @@ class FakeLlm:
             {
                 "type": "secret",
                 "scope": "global:user-profile",
-                "content": "OPENAI_API_KEY=sk-secret",
+                "content": "OPENAI_API_KEY=example-secret-value",
                 "confidence": 0.99,
             },
             {

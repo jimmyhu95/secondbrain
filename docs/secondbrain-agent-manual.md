@@ -5,7 +5,7 @@
 ## 1. 当前服务地址
 
 - MCP 地址：`{{MCP_URL}}`
-- Memory Admin：`https://memory.megacube.top`
+- Memory Admin：`{{MEMORY_ADMIN_URL}}`
 - 每日学习报告目录：`/opt/secondbrain/learning/reports/`
 - 每日学习定时器：`secondbrain-learner.timer`，每天服务器时间 03:30 运行
 
@@ -47,11 +47,11 @@ scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences
 agent 启动项目会话时，应通过 MCP 读取：
 
 ```text
-recall(query="用户长期画像、稳定偏好、工作方式", scope="global:user-profile")
-recall(query="用户偏好、部署偏好、安全偏好、验证偏好", scope="global:user-preferences")
-recall(query="agent 协作规则、禁忌、输出风格", scope="global:agent-rules")
-recall(query="最近学习摘要、近期项目变化", scope="global:learning-digest")
-recall(query="当前项目事实、部署、决策、约束", scope="project:<当前项目名>")
+secondbrain_recall(query="用户长期画像、稳定偏好、工作方式", scope="global:user-profile")
+secondbrain_recall(query="用户偏好、部署偏好、安全偏好、验证偏好", scope="global:user-preferences")
+secondbrain_recall(query="agent 协作规则、禁忌、输出风格", scope="global:agent-rules")
+secondbrain_recall(query="最近学习摘要、近期项目变化", scope="global:learning-digest")
+secondbrain_recall(query="当前项目事实、部署、决策、约束", scope="project:<当前项目名>")
 ```
 
 注入上下文时必须附带约束：
@@ -82,7 +82,7 @@ agent 只有在用户明确要求时才保存摘要。保存内容应是结构�
 }
 ```
 
-保存时使用 MCP `save(content, scope)`，scope 推荐：
+保存时使用 MCP `secondbrain_save(content, scope)`，scope 推荐：
 
 ```text
 session:<YYYY-MM-DD>-<agent>-<short-id>

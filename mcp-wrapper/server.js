@@ -1,0 +1,219 @@
+const http = require('http');
+
+const PORT = Number(process.env.PORT || 8788);
+const API_URL = (
+  process.env.SECONDBRAIN_API_URL ||
+  process.env.SUPERMEMORY_API_URL ||
+  'http://secondbrain-api:6767'
+).replace(/\/$/, '');
+const API_KEY = process.env.SECONDBRAIN_API_KEY || process.env.SUPERMEMORY_API_KEY || '';
+const TOKEN = process.env.MCP_BEARER_TOKEN || process.env.SECONDBRAIN_MCP_TOKEN || '';
+const SCOPE_PREFIX = '[[memory_scope:';
+const SCOPE_SUFFIX = ']]';
+
+const secondbrainTools = [
+  { name: 'secondbrain_recall', description: 'Search SecondBrain private memories.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' } }, required: ['query'] } },
+  { name: 'secondbrain_save', description: 'Save a private memory to SecondBrain.', inputSchema: { type: 'object', properties: { content: { type: 'string' }, scope: { type: 'string' } }, required: ['content'] } },
+  { name: 'secondbrain_forget', description: 'Delete or invalidate a SecondBrain memory.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, content_or_id: { type: 'string' }, scope: { type: 'string' } } } },
+  { name: 'secondbrain_profile', description: 'Get SecondBrain profile context.', inputSchema: { type: 'object', properties: { scope: { type: 'string' } } } },
+  { name: 'secondbrain_document_search', description: 'Search uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, containerTag: { type: 'string' } }, required: ['query'] } },
+  { name: 'secondbrain_document_list', description: 'List uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { containerTag: { type: 'string' }, status: { type: 'string' } } } },
+  { name: 'secondbrain_document_get', description: 'Get SecondBrain document metadata/details.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
+  { name: 'secondbrain_document_delete', description: 'Delete a SecondBrain document.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
+  { name: 'secondbrain_document_reprocess', description: 'Reprocess a SecondBrain document.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
+  { name: 'secondbrain_document_update_metadata', description: 'Update SecondBrain document metadata.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' }, metadata: { type: 'object' } }, required: ['documentId', 'metadata'] } },
+];
+
+function listTools() {
+  return secondbrainTools;
+}
+
+function normalizeToolName(name) {
+  if (typeof name !== 'string') return name;
+  return name.startsWith('secondbrain_') ? name : `secondbrain_${name}`;
+}
+
+function json(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(payload) });
+  res.end(payload);
+}
+
+function unauthorized(req, res) {
+  if (!TOKEN) return false;
+  if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+    json(res, 401, { error: 'unauthorized' });
+    return true;
+  }
+  return false;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', chunk => {
+      data += chunk;
+      if (data.length > 1024 * 1024) reject(new Error('request body too large'));
+    });
+    req.on('end', () => resolve(data ? JSON.parse(data) : {}));
+    req.on('error', reject);
+  });
+}
+
+async function upstream(path, options = {}) {
+  const headers = { accept: 'application/json', ...(options.headers || {}) };
+  if (API_KEY) headers.authorization = `Bearer ${API_KEY}`;
+  if (options.body && !headers['content-type']) headers['content-type'] = 'application/json';
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const text = await response.text();
+  let body;
+  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  if (!response.ok) {
+    const err = new Error(`upstream ${response.status}`);
+    err.status = response.status;
+    err.body = body;
+    throw err;
+  }
+  return body;
+}
+
+function normalizeScope(scope) {
+  if (typeof scope !== 'string') return '';
+  return scope.trim();
+}
+
+function scopeMarker(scope) {
+  const normalized = normalizeScope(scope);
+  return normalized ? `${SCOPE_PREFIX}${encodeURIComponent(normalized)}${SCOPE_SUFFIX}` : '';
+}
+
+function encodeScopedContent(content, scope) {
+  const marker = scopeMarker(scope);
+  return marker ? `${content}\n\n${marker}` : content;
+}
+
+function stripScopeMarkers(value) {
+  if (typeof value !== 'string') return value;
+  return value
+    .replace(/\n?\n?\[\[memory_scope:[^\]]+\]\]/g, '')
+    .replace(/\s+$/, '')
+    .trim();
+}
+
+function cloneAndCleanResult(result) {
+  if (!result || typeof result !== 'object') return result;
+  const next = { ...result };
+  for (const key of ['content', 'title', 'summary']) {
+    if (typeof next[key] === 'string') next[key] = stripScopeMarkers(next[key]);
+  }
+  if (Array.isArray(next.chunks)) {
+    next.chunks = next.chunks.map(chunk => {
+      if (!chunk || typeof chunk !== 'object') return chunk;
+      const cleanChunk = { ...chunk };
+      if (typeof cleanChunk.content === 'string') cleanChunk.content = stripScopeMarkers(cleanChunk.content);
+      return cleanChunk;
+    });
+  }
+  return next;
+}
+
+function filterScopedSearchResults(searchResult, scope) {
+  const marker = scopeMarker(scope);
+  if (!searchResult || !Array.isArray(searchResult.results)) return searchResult;
+  if (!marker) {
+    return { ...searchResult, results: searchResult.results.map(cloneAndCleanResult) };
+  }
+  const results = [];
+  for (const result of searchResult.results) {
+    const chunks = Array.isArray(result.chunks) ? result.chunks : [];
+    const matchingChunks = chunks.filter(chunk => typeof chunk?.content === 'string' && chunk.content.includes(marker));
+    const resultText = JSON.stringify(result);
+    if (matchingChunks.length === 0 && !resultText.includes(marker)) continue;
+    results.push(cloneAndCleanResult({ ...result, chunks: matchingChunks.length > 0 ? matchingChunks : chunks }));
+  }
+  return { ...searchResult, results, total: results.length };
+}
+
+function createCallTool(upstreamImpl = upstream) {
+  return async function callTool(name, args = {}) {
+    switch (normalizeToolName(name)) {
+    case 'secondbrain_recall':
+      return filterScopedSearchResults(
+        await upstreamImpl('/v3/search', { method: 'POST', body: JSON.stringify({ q: args.query, query: args.query, limit: args.scope ? 20 : undefined }) }),
+        args.scope,
+      );
+    case 'secondbrain_save':
+      return await upstreamImpl('/v3/documents', { method: 'POST', body: JSON.stringify({ content: encodeScopedContent(args.content, args.scope) }) });
+    case 'secondbrain_forget': {
+      const id = args.id || args.content_or_id;
+      if (!id) throw new Error('id or content_or_id is required');
+      return await upstreamImpl(`/v3/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    }
+    case 'secondbrain_profile':
+      return await upstreamImpl('/v3/profile', { method: 'GET' });
+    case 'secondbrain_document_search':
+      return await upstreamImpl('/v3/search', { method: 'POST', body: JSON.stringify({ q: args.query, query: args.query, type: 'document', containerTag: args.containerTag || undefined }) });
+    case 'secondbrain_document_list':
+      return await upstreamImpl('/v3/documents', { method: 'GET' });
+    case 'secondbrain_document_get':
+      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'GET' });
+    case 'secondbrain_document_delete':
+      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'DELETE' });
+    case 'secondbrain_document_reprocess':
+      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}/reprocess`, { method: 'POST' });
+    case 'secondbrain_document_update_metadata':
+      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'PATCH', body: JSON.stringify({ metadata: args.metadata }) });
+    default:
+      throw new Error(`unknown tool: ${name}`);
+    }
+  };
+}
+
+const callTool = createCallTool();
+
+function mcpResult(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function mcpError(id, code, message, data) {
+  return { jsonrpc: '2.0', id, error: { code, message, data } };
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (req.url === '/health') return json(res, 200, { ok: true, service: 'secondbrain-mcp' });
+    if (unauthorized(req, res)) return;
+    if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
+    const body = await readBody(req);
+    if (body.method === 'initialize') {
+      return json(res, 200, mcpResult(body.id, { protocolVersion: '2025-03-26', serverInfo: { name: 'secondbrain-mcp', version: '0.2.0' }, capabilities: { tools: {} } }));
+    }
+    if (body.method === 'tools/list') return json(res, 200, mcpResult(body.id, { tools: listTools() }));
+    if (body.method === 'tools/call') {
+      const name = body.params?.name;
+      const args = body.params?.arguments || {};
+      try {
+        const result = await callTool(name, args);
+        return json(res, 200, mcpResult(body.id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }));
+      } catch (err) {
+        return json(res, 200, mcpError(body.id, -32000, err.message, err.body));
+      }
+    }
+    return json(res, 200, mcpError(body.id ?? null, -32601, 'method not found'));
+  } catch (err) {
+    return json(res, 500, { error: err.message });
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, '0.0.0.0', () => console.log(`secondbrain-mcp listening on ${PORT}`));
+}
+
+module.exports = {
+  createCallTool,
+  encodeScopedContent,
+  filterScopedSearchResults,
+  listTools,
+  scopeMarker,
+  stripScopeMarkers,
+};
