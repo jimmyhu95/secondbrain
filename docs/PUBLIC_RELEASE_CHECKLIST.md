@@ -9,6 +9,5 @@ Use this checklist before pushing SecondBrain to a public GitHub repository.
 - [ ] Generated learning data, reports, review files, and caches are ignored.
 - [ ] Python tests pass: `python -m unittest discover -v`.
 - [ ] MCP wrapper tests pass: `node --test mcp-wrapper/server.test.js`.
-- [ ] A license has been chosen before publishing as open source.
+- [ ] Apache-2.0 is the intended license for this release.
 - [ ] GitHub remote is set intentionally.
-

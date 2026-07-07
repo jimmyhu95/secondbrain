@@ -94,11 +94,14 @@ docker build -t secondbrain-mcp-wrapper:latest mcp-wrapper
 
 The core storage/API service is intentionally deployment-specific. Point `SECONDBRAIN_API_URL` or `SUPERMEMORY_API_URL` at your compatible backend.
 
+## License
+
+SecondBrain is released under the Apache License 2.0. See `LICENSE`.
+
 ## Public Release Checklist
 
 - Replace all example domains with your own deployment values outside git.
 - Keep real `.env` files ignored.
 - Run the Python and Node test suites.
 - Scan the diff before pushing.
-- Choose a license before publishing as an open-source project.
-
+- Confirm the Apache-2.0 license is appropriate for your release.

@@ -2,10 +2,10 @@
   "name": "secondbrain-mcp-wrapper",
   "version": "0.2.0",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "start": "node server.js",
     "test": "node --test"
   },
   "dependencies": {}
 }
-
