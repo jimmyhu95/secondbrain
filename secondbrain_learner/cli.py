@@ -2,7 +2,9 @@
 import json
 
 from .config import LearnerConfig
+from .eval import evaluate_recall, report_to_json as recall_eval_to_json
 from .learner import MemoryLearner
+from .mcp_client import McpClient
 
 
 def build_parser():
@@ -10,6 +12,7 @@ def build_parser():
     subparsers = parser.add_subparsers(dest="command")
     run_once = subparsers.add_parser("run-once", help="run one daily learning pass")
     run_once.add_argument("--dry-run", action="store_true", help="write reports without saving memories")
+    subparsers.add_parser("eval-recall", help="evaluate whether key SecondBrain memories can be recalled")
     return parser
 
 
@@ -35,6 +38,11 @@ def main(argv=None):
             )
         report = MemoryLearner(config).run_once()
         print(json.dumps({"date": report["date"], "saved": len(report["saved"]), "review": len(report["review"]), "rejected": len(report["rejected"]), "dry_run": report["dry_run"]}, ensure_ascii=False))
+        return 0
+    if args.command == "eval-recall":
+        config = LearnerConfig.from_env()
+        mcp = McpClient(config.mcp_url, config.mcp_bearer_token)
+        print(recall_eval_to_json(evaluate_recall(mcp)))
         return 0
     parser.print_help()
     return 0

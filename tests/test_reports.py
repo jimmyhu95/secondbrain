@@ -86,6 +86,44 @@ class ReportsTest(unittest.TestCase):
         self.assertIn("MCP recall calls: 2", md)
         self.assertIn("LLM called: True", md)
 
+    def test_renders_memory_state_updates_and_conflicts(self):
+        report = {
+            "date": "2026-07-08",
+            "window_hours": 24,
+            "input_count": 1,
+            "saved": [],
+            "review": [],
+            "rejected": [],
+            "deduped": [],
+            "warnings": [],
+            "startup_digest": [],
+            "state": {
+                "updated_blocks": [
+                    {
+                        "scope": "global:user-preferences",
+                        "version": 2,
+                        "content": "User prefers private local embedding.",
+                    }
+                ],
+                "timeline_events": [{"scope": "global:user-preferences"}],
+                "conflicts": [
+                    {
+                        "reason": "memory conflict: embedding provider conflict",
+                        "scope": "project:secondbrain",
+                        "content": "SecondBrain uses Gemini embedding API.",
+                    }
+                ],
+            },
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Memory State", md)
+        self.assertIn("global:user-preferences", md)
+        self.assertIn("version 2", md)
+        self.assertIn("Timeline events: 1", md)
+        self.assertIn("embedding provider conflict", md)
+
 
 if __name__ == "__main__":
     unittest.main()

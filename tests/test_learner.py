@@ -5,6 +5,7 @@ from pathlib import Path
 
 from secondbrain_learner.config import LearnerConfig
 from secondbrain_learner.learner import MemoryLearner
+from secondbrain_learner.memory_state import LearningState
 
 
 class FakeMcp:
@@ -515,6 +516,78 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(len(report["deduped"]), 1)
             self.assertEqual(report["deduped"][0]["reason"], "similar existing memory")
             self.assertGreaterEqual(len(mcp.recall_calls), 2)
+
+    def test_updates_memory_state_after_saved_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "session_id": "state-session",
+                        "candidate_memories": [
+                            {
+                                "type": "preference",
+                                "scope": "global:user-preferences",
+                                "content": "User prefers private local embedding for SecondBrain.",
+                                "confidence": 0.95,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=FakeMcp(), llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(len(report["saved"]), 1)
+            self.assertEqual(report["state"]["updated_blocks"][0]["scope"], "global:user-preferences")
+            blocks = json.loads((Path(tmp) / "state" / "memory_blocks.json").read_text(encoding="utf-8"))
+            self.assertEqual(blocks["blocks"]["global:user-preferences"]["version"], 1)
+            timeline = json.loads((Path(tmp) / "state" / "preference_timeline.json").read_text(encoding="utf-8"))
+            self.assertEqual(timeline["events"][0]["source_session_id"], "state-session")
+
+    def test_routes_memory_conflicts_to_review_without_saving(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            LearningState(Path(tmp)).apply_saved_memories(
+                [
+                    {
+                        "type": "project_state",
+                        "scope": "project:secondbrain",
+                        "content": "SecondBrain uses a local bge-small-zh-v1.5 embedding sidecar.",
+                        "confidence": 0.95,
+                    }
+                ],
+                inputs=[],
+            )
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "session_id": "conflict-session",
+                        "candidate_memories": [
+                            {
+                                "type": "project_state",
+                                "scope": "project:secondbrain",
+                                "content": "SecondBrain uses Gemini embedding API.",
+                                "confidence": 0.95,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mcp = FakeMcp()
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(mcp.saved, [])
+            self.assertEqual(report["review"][0]["reason"], "memory conflict: embedding provider conflict")
 
 
 if __name__ == "__main__":

@@ -58,6 +58,21 @@ def render_markdown_report(report):
             "",
         ]
     )
+    state = safe_report.get("state", {})
+    lines.extend(["## Memory State", ""])
+    updated_blocks = state.get("updated_blocks", [])
+    timeline_events = state.get("timeline_events", [])
+    conflicts = state.get("conflicts", [])
+    lines.append(f"- Updated blocks: {len(updated_blocks)}")
+    lines.append(f"- Timeline events: {len(timeline_events)}")
+    lines.append(f"- Conflicts: {len(conflicts)}")
+    if updated_blocks:
+        for item in updated_blocks:
+            lines.append(f"- Block `{item.get('scope', 'unknown')}` version {item.get('version', 'unknown')}: {item.get('content', '')}")
+    if conflicts:
+        for item in conflicts:
+            lines.append(f"- Conflict `{item.get('scope', 'unknown')}`: {item.get('reason', 'conflict')} - {item.get('content', '')}")
+    lines.append("")
     lines.extend(
         [
         "## Saved Memories",

@@ -41,6 +41,8 @@ Before saving, the learner performs lightweight quality checks:
 
 - Batch dedupe collapses near-identical candidates in the same scope and keeps the highest-confidence candidate.
 - Existing-memory dedupe compares high-confidence candidates with scoped recall results and skips candidates when a similar learned memory already exists.
+- Local memory state updates `state/memory_blocks.json` and `state/preference_timeline.json` after real saves.
+- Conflict checks route embedding-provider conflicts, such as local BGE sidecar versus Gemini embedding API, to review instead of auto-saving.
 
 Skipped duplicates appear in the daily report as `deduped`; non-blocking recall problems appear as `warnings`.
 
@@ -50,6 +52,8 @@ Operational audit files are written on every run:
 - `review/YYYY-MM-DD.json` includes review and rejected items.
 - `alerts/YYYY-MM-DD.json` is created only when learner errors, MCP errors, warnings, or unparsed remote summary candidates need attention.
 - `state/processed_local_inbox.json` and `state/processed_remote_documents.json` prevent reprocessing approved summaries that have already been learned.
+- `state/memory_blocks.json` tracks versioned user, agent, and project memory blocks with source summaries.
+- `state/preference_timeline.json` keeps append-only preference history.
 
 ## Configuration
 
@@ -89,6 +93,12 @@ Run the learner once in dry-run mode:
 
 ```bash
 LEARNER_DRY_RUN=true python -m secondbrain_learner run-once
+```
+
+Run recall evaluation:
+
+```bash
+python -m secondbrain_learner eval-recall
 ```
 
 ## Deployment Notes

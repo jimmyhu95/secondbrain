@@ -44,3 +44,30 @@ Reports live under:
 ```text
 /opt/secondbrain/learning/reports/
 ```
+
+## Local Learning State
+
+The learner keeps lightweight audit state under:
+
+```text
+/opt/secondbrain/learning/state/
+```
+
+Important files:
+
+- `processed_local_inbox.json`: local inbox summaries that have already been learned.
+- `processed_remote_documents.json`: remote session-summary document IDs that have already been learned.
+- `memory_blocks.json`: stable memory blocks such as `global:user-preferences`, `global:agent-rules`, and `project:secondbrain`, including versions and sources.
+- `preference_timeline.json`: append-only preference history with source sessions.
+
+High-confidence memory candidates are checked against this state before saving. If a candidate conflicts with an existing embedding-provider decision, it goes to the review queue instead of being auto-saved.
+
+## Recall Evaluation
+
+Run a lightweight recall health check:
+
+```bash
+python -m secondbrain_learner eval-recall
+```
+
+It asks fixed questions about the MCP address, auto-upload rule, deployment location, and user preferences, then prints JSON with pass/fail results. This is a diagnostic check for agents and operators; it does not write new memories.

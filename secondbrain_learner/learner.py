@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .llm import LlmClient
 from .mcp_client import McpClient
+from .memory_state import LearningState
 from .reports import render_markdown_report, report_to_json
 from .sanitize import redact_sensitive, sensitivity_reasons
 
@@ -18,6 +19,7 @@ class MemoryLearner:
         self.config = config
         self.mcp = mcp or McpClient(config.mcp_url, config.mcp_bearer_token)
         self.llm = llm or LlmClient(config.openai_base_url, config.openai_api_key, config.openai_model)
+        self.state = LearningState(config.data_dir)
         self._loaded_remote_document_ids = set()
         self._loaded_local_inbox_ids = set()
         self._inputs = []
@@ -185,6 +187,7 @@ class MemoryLearner:
             "rejected": [],
             "deduped": [],
             "startup_digest": [],
+            "state": {"updated_blocks": [], "timeline_events": [], "conflicts": []},
         }
         seen = set()
         routed = []
@@ -218,6 +221,13 @@ class MemoryLearner:
                 report["review"].append({"reason": "needs review", **normalized})
                 routed.append(normalized)
                 continue
+            conflict = self.state.conflict_reason(normalized)
+            if conflict:
+                conflict_item = {"reason": f"memory conflict: {conflict}", **normalized}
+                report["review"].append(conflict_item)
+                report["state"]["conflicts"].append(conflict_item)
+                routed.append(normalized)
+                continue
             existing, warning = self._similar_existing_memory(normalized)
             if warning:
                 report["warnings"].append(warning)
@@ -237,6 +247,8 @@ class MemoryLearner:
             routed.append(normalized)
             if normalized["scope"] in {"global:user-preferences", "global:agent-rules", "global:learning-digest"}:
                 report["startup_digest"].append(content)
+        if report["saved"] and not self.config.dry_run:
+            report["state"].update(self.state.apply_saved_memories(report["saved"], inputs=self._inputs))
         return report
 
     def _similar_existing_memory(self, candidate):
