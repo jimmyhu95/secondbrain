@@ -46,6 +46,14 @@ learner 还会做轻量去重：
 - 保存前会按 scope recall 已有 learned memory，发现相似内容时跳过重复保存。
 - 去重 recall 失败不会阻断学习，但会写入 `warnings`，方便运维排查。
 
+每日报告现在包含输入来源、MCP 调用次数、LLM 调用情况、保存/复核/拒绝/去重数量。若 learner 出现错误、MCP 调用错误、非阻断 warning，或发现远端摘要候选但无法解析，会额外写入：
+
+```text
+/opt/secondbrain/learning/alerts/YYYY-MM-DD.json
+```
+
+本地 inbox 和远端摘要都有已处理 state，避免同一份摘要每天重复学习。
+
 ## 4. Agent 应该怎么使用
 
 ### 会话开始 recall

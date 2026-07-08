@@ -62,6 +62,30 @@ class ReportsTest(unittest.TestCase):
         self.assertIn("Warnings", md)
         self.assertIn("existing-memory recall failed", md)
 
+    def test_renders_inputs_and_runtime_stats(self):
+        report = {
+            "date": "2026-07-08",
+            "window_hours": 24,
+            "input_count": 1,
+            "inputs": [{"source": "local", "id": "summary.json", "session_id": "local-audit"}],
+            "mcp_stats": {"recall_calls": 2, "document_get_calls": 1, "save_calls": 1, "errors": 0},
+            "llm": {"called": True, "input_count": 1, "candidate_count": 3},
+            "saved": [],
+            "review": [],
+            "rejected": [],
+            "deduped": [],
+            "warnings": [],
+            "startup_digest": [],
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Inputs", md)
+        self.assertIn("summary.json", md)
+        self.assertIn("Runtime Stats", md)
+        self.assertIn("MCP recall calls: 2", md)
+        self.assertIn("LLM called: True", md)
+
 
 if __name__ == "__main__":
     unittest.main()

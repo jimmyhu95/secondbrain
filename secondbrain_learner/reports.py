@@ -32,9 +32,38 @@ def render_markdown_report(report):
         f"- Deduped items: {len(safe_report.get('deduped', []))}",
         f"- Warnings: {len(safe_report.get('warnings', []))}",
         "",
-        "## Saved Memories",
+        "## Inputs",
         "",
     ]
+    inputs = safe_report.get("inputs", [])
+    if inputs:
+        for item in inputs:
+            lines.append(f"- {item.get('source', 'unknown')}: `{item.get('id', 'unknown')}` session=`{item.get('session_id', 'unknown')}`")
+    else:
+        lines.append("- None")
+    stats = safe_report.get("mcp_stats", {})
+    llm = safe_report.get("llm", {})
+    lines.extend(
+        [
+            "",
+            "## Runtime Stats",
+            "",
+            f"- MCP recall calls: {stats.get('recall_calls', 0)}",
+            f"- MCP document get calls: {stats.get('document_get_calls', 0)}",
+            f"- MCP save calls: {stats.get('save_calls', 0)}",
+            f"- MCP errors: {stats.get('errors', 0)}",
+            f"- LLM called: {llm.get('called', False)}",
+            f"- LLM input summaries: {llm.get('input_count', 0)}",
+            f"- LLM candidate memories: {llm.get('candidate_count', 0)}",
+            "",
+        ]
+    )
+    lines.extend(
+        [
+        "## Saved Memories",
+        "",
+        ]
+    )
     saved = safe_report.get("saved", [])
     if saved:
         for item in saved:

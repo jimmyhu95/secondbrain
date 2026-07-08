@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from difflib import SequenceMatcher
@@ -18,22 +19,40 @@ class MemoryLearner:
         self.mcp = mcp or McpClient(config.mcp_url, config.mcp_bearer_token)
         self.llm = llm or LlmClient(config.openai_base_url, config.openai_api_key, config.openai_model)
         self._loaded_remote_document_ids = set()
+        self._loaded_local_inbox_ids = set()
+        self._inputs = []
+        self._mcp_stats = {"recall_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
+        self._remote_summary_candidate_count = 0
 
     def run_once(self):
         self.config.ensure_dirs()
+        self._reset_run_state()
         summaries = self._load_summaries()
         candidates = _candidate_memories_from_summaries(summaries)
         errors = []
+        llm_info = {"called": False, "input_count": len(summaries), "candidate_count": 0}
         if summaries:
             try:
-                candidates.extend(self.llm.distill(_redact_summary_values(summaries)))
+                llm_info["called"] = True
+                llm_candidates = self.llm.distill(_redact_summary_values(summaries))
+                llm_info["candidate_count"] = len(llm_candidates)
+                candidates.extend(llm_candidates)
             except Exception as exc:
+                llm_info["error"] = str(exc)
                 errors.append(str(exc))
-        report = self._route_candidates(summaries, candidates, errors)
+        report = self._route_candidates(summaries, candidates, errors, llm_info)
         self._write_outputs(report)
         if not self.config.dry_run and not report["errors"]:
+            self._mark_local_inbox_processed()
             self._mark_remote_documents_processed()
         return report
+
+    def _reset_run_state(self):
+        self._loaded_remote_document_ids = set()
+        self._loaded_local_inbox_ids = set()
+        self._inputs = []
+        self._mcp_stats = {"recall_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
+        self._remote_summary_candidate_count = 0
 
     def _load_summaries(self):
         summaries = []
@@ -44,23 +63,38 @@ class MemoryLearner:
     def _load_local_inbox(self):
         inbox = self.config.data_dir / "inbox"
         loaded = []
+        processed = self._processed_local_inbox_ids()
         for path in sorted(inbox.glob("*.json")):
-            loaded.append(json.loads(path.read_text(encoding="utf-8-sig")))
+            raw = path.read_bytes()
+            inbox_id = _local_inbox_id(path, raw)
+            if inbox_id in processed:
+                continue
+            summary = json.loads(raw.decode("utf-8-sig"))
+            loaded.append(summary)
+            self._loaded_local_inbox_ids.add(inbox_id)
+            self._inputs.append(_input_record("local", path.name, summary))
         for path in sorted(inbox.glob("*.jsonl")):
-            for line in path.read_text(encoding="utf-8-sig").splitlines():
+            for index, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
                 if line.strip():
-                    loaded.append(json.loads(line))
+                    inbox_id = _local_inbox_id(path, line.encode("utf-8"), index)
+                    if inbox_id in processed:
+                        continue
+                    summary = json.loads(line)
+                    loaded.append(summary)
+                    self._loaded_local_inbox_ids.add(inbox_id)
+                    self._inputs.append(_input_record("local", f"{path.name}:{index}", summary))
         return loaded
 
     def _load_remote_summaries(self):
         try:
-            result = self.mcp.recall("session_summary.v1 user-approved session summary", scope=None)
+            result = self._mcp_recall("session_summary.v1 user-approved session summary", scope=None)
         except Exception:
             return []
         remote = []
         processed_documents = self._processed_remote_document_ids()
         seen_documents = set()
         for item in result.get("results", []) if isinstance(result, dict) else []:
+            self._remote_summary_candidate_count += 1
             document_id = item.get("documentId") or item.get("id")
             if document_id and document_id in processed_documents:
                 continue
@@ -71,6 +105,7 @@ class MemoryLearner:
                     remote.append(parsed)
                     if document_id:
                         self._loaded_remote_document_ids.add(document_id)
+                        self._inputs.append(_input_record("remote", document_id, parsed))
                     break
             else:
                 if document_id and document_id not in seen_documents:
@@ -79,11 +114,12 @@ class MemoryLearner:
                     if parsed:
                         remote.append(parsed)
                         self._loaded_remote_document_ids.add(document_id)
+                        self._inputs.append(_input_record("remote", document_id, parsed))
         return remote
 
     def _load_remote_summary_document(self, document_id):
         try:
-            document = self.mcp.document_get(document_id)
+            document = self._mcp_document_get(document_id)
         except Exception:
             return None
         if not isinstance(document, dict):
@@ -104,6 +140,25 @@ class MemoryLearner:
             return set()
         return {str(item) for item in data}
 
+    def _processed_local_inbox_ids(self):
+        path = self.config.data_dir / "state" / "processed_local_inbox.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return set()
+        if not isinstance(data, list):
+            return set()
+        return {str(item) for item in data}
+
+    def _mark_local_inbox_processed(self):
+        if not self._loaded_local_inbox_ids:
+            return
+        path = self.config.data_dir / "state" / "processed_local_inbox.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        processed = self._processed_local_inbox_ids()
+        processed.update(self._loaded_local_inbox_ids)
+        path.write_text(json.dumps(sorted(processed), ensure_ascii=False, indent=2), encoding="utf-8")
+
     def _mark_remote_documents_processed(self):
         if not self._loaded_remote_document_ids:
             return
@@ -113,13 +168,16 @@ class MemoryLearner:
         processed.update(self._loaded_remote_document_ids)
         path.write_text(json.dumps(sorted(processed), ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _route_candidates(self, summaries, candidates, errors):
+    def _route_candidates(self, summaries, candidates, errors, llm_info):
         today = datetime.now().strftime("%Y-%m-%d")
         report = {
             "date": today,
             "window_hours": self.config.window_hours,
             "input_count": len(summaries),
             "dry_run": self.config.dry_run,
+            "inputs": self._inputs,
+            "mcp_stats": self._mcp_stats,
+            "llm": llm_info,
             "errors": errors,
             "warnings": [],
             "saved": [],
@@ -174,7 +232,7 @@ class MemoryLearner:
                 routed.append(normalized)
                 continue
             if not self.config.dry_run:
-                self.mcp.save(_format_memory(normalized), normalized["scope"])
+                self._mcp_save(_format_memory(normalized), normalized["scope"])
             report["saved"].append(normalized)
             routed.append(normalized)
             if normalized["scope"] in {"global:user-preferences", "global:agent-rules", "global:learning-digest"}:
@@ -183,7 +241,7 @@ class MemoryLearner:
 
     def _similar_existing_memory(self, candidate):
         try:
-            result = self.mcp.recall(candidate["content"], scope=candidate["scope"])
+            result = self._mcp_recall(candidate["content"], scope=candidate["scope"])
         except Exception as exc:
             return None, f"existing-memory recall failed for scope {candidate['scope']}: {exc}"
         for text in _memory_texts_from_search_result(result):
@@ -191,18 +249,69 @@ class MemoryLearner:
                 return text, None
         return None, None
 
+    def _mcp_recall(self, query, scope=None):
+        self._mcp_stats["recall_calls"] += 1
+        try:
+            return self.mcp.recall(query, scope=scope)
+        except Exception:
+            self._mcp_stats["errors"] += 1
+            raise
+
+    def _mcp_document_get(self, document_id):
+        self._mcp_stats["document_get_calls"] += 1
+        try:
+            return self.mcp.document_get(document_id)
+        except Exception:
+            self._mcp_stats["errors"] += 1
+            raise
+
+    def _mcp_save(self, content, scope):
+        self._mcp_stats["save_calls"] += 1
+        try:
+            return self.mcp.save(content, scope)
+        except Exception:
+            self._mcp_stats["errors"] += 1
+            raise
+
     def _write_outputs(self, report):
         date = report["date"]
         reports_dir = self.config.data_dir / "reports"
         review_dir = self.config.data_dir / "review"
+        alerts_dir = self.config.data_dir / "alerts"
+        alerts = self._build_alerts(report)
+        report["alerts"] = alerts
         reports_dir.mkdir(parents=True, exist_ok=True)
         review_dir.mkdir(parents=True, exist_ok=True)
+        alerts_dir.mkdir(parents=True, exist_ok=True)
         (reports_dir / f"{date}.md").write_text(render_markdown_report(report), encoding="utf-8")
         (reports_dir / f"{date}.json").write_text(report_to_json(report), encoding="utf-8")
         (review_dir / f"{date}.json").write_text(
             json.dumps({"review": report["review"], "rejected": report["rejected"]}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        if alerts:
+            (alerts_dir / f"{date}.json").write_text(
+                json.dumps({"date": date, "alerts": alerts}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+    def _build_alerts(self, report):
+        alerts = []
+        if report["errors"]:
+            alerts.append({"severity": "error", "code": "learner_errors", "message": "; ".join(report["errors"])})
+        if report["warnings"]:
+            alerts.append({"severity": "warning", "code": "learner_warnings", "message": "; ".join(report["warnings"])})
+        if report["mcp_stats"]["errors"]:
+            alerts.append({"severity": "warning", "code": "mcp_errors", "message": f"{report['mcp_stats']['errors']} MCP calls failed"})
+        if report["input_count"] == 0 and self._remote_summary_candidate_count > 0:
+            alerts.append(
+                {
+                    "severity": "warning",
+                    "code": "summary_candidates_unparsed",
+                    "message": f"{self._remote_summary_candidate_count} remote summary candidates were found but no summaries were loaded",
+                }
+            )
+        return alerts
 
 
 def _normalize_candidate(candidate):
@@ -212,6 +321,24 @@ def _normalize_candidate(candidate):
         "content": str(candidate.get("content", "")).strip(),
         "confidence": float(candidate.get("confidence", 0)),
     }
+
+
+def _local_inbox_id(path, raw, line_number=None):
+    digest = hashlib.sha256(raw).hexdigest()
+    suffix = f":{line_number}" if line_number is not None else ""
+    return f"{path.name}{suffix}:{digest}"
+
+
+def _input_record(source, identifier, summary):
+    record = {"source": source, "id": str(identifier)}
+    if isinstance(summary, dict):
+        session_id = summary.get("session_id")
+        if session_id:
+            record["session_id"] = str(session_id)
+        scopes = summary.get("scopes")
+        if isinstance(scopes, list):
+            record["scopes"] = [str(scope) for scope in scopes]
+    return record
 
 
 def _candidate_sort_confidence(candidate):

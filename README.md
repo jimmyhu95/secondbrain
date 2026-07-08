@@ -44,6 +44,13 @@ Before saving, the learner performs lightweight quality checks:
 
 Skipped duplicates appear in the daily report as `deduped`; non-blocking recall problems appear as `warnings`.
 
+Operational audit files are written on every run:
+
+- `reports/YYYY-MM-DD.md` and `.json` include input summary IDs, MCP call counts, LLM usage, saved/review/rejected/deduped counts, warnings, and alerts.
+- `review/YYYY-MM-DD.json` includes review and rejected items.
+- `alerts/YYYY-MM-DD.json` is created only when learner errors, MCP errors, warnings, or unparsed remote summary candidates need attention.
+- `state/processed_local_inbox.json` and `state/processed_remote_documents.json` prevent reprocessing approved summaries that have already been learned.
+
 ## Configuration
 
 Copy the sample environment file and fill it with your own private values:

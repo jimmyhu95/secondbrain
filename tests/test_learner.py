@@ -11,6 +11,7 @@ class FakeMcp:
     def __init__(self, remote_results=None, documents=None):
         self.saved = []
         self.recall_calls = []
+        self.document_get_calls = []
         self.remote_results = remote_results if remote_results is not None else {"results": []}
         self.documents = documents or {}
 
@@ -23,6 +24,7 @@ class FakeMcp:
         return {"id": f"saved-{len(self.saved)}"}
 
     def document_get(self, document_id):
+        self.document_get_calls.append(document_id)
         return self.documents[document_id]
 
 
@@ -304,6 +306,64 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(second_report["input_count"], 0)
             self.assertEqual(second_mcp.saved, [])
 
+    def test_does_not_reprocess_local_inbox_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "session_id": "local-repeat-session",
+                        "candidate_memories": [
+                            {
+                                "type": "rule",
+                                "scope": "global:agent-rules",
+                                "content": "Local inbox summaries should only be learned once.",
+                                "confidence": 0.95,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            first_mcp = FakeMcp()
+            first = MemoryLearner(self.make_config(tmp), mcp=first_mcp, llm=EmptyLlm())
+
+            first_report = first.run_once()
+
+            second_mcp = FakeMcp()
+            second = MemoryLearner(self.make_config(tmp), mcp=second_mcp, llm=EmptyLlm())
+            second_report = second.run_once()
+
+            self.assertEqual(first_report["input_count"], 1)
+            self.assertEqual(len(first_mcp.saved), 1)
+            self.assertEqual(second_report["input_count"], 0)
+            self.assertEqual(second_mcp.saved, [])
+            state = json.loads((Path(tmp) / "state" / "processed_local_inbox.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(state), 1)
+
+    def test_report_tracks_inputs_and_mcp_llm_stats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps({"schema": "session_summary.v1", "session_id": "local-audit"}),
+                encoding="utf-8",
+            )
+            mcp = FakeMcp()
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=FakeLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["inputs"][0]["source"], "local")
+            self.assertEqual(report["inputs"][0]["session_id"], "local-audit")
+            self.assertGreaterEqual(report["mcp_stats"]["recall_calls"], 1)
+            self.assertEqual(report["mcp_stats"]["save_calls"], 1)
+            self.assertTrue(report["llm"]["called"])
+            self.assertEqual(report["llm"]["input_count"], 1)
+            self.assertEqual(report["llm"]["candidate_count"], 3)
+
     def test_llm_failure_writes_error_report_without_crashing(self):
         with tempfile.TemporaryDirectory() as tmp:
             inbox = Path(tmp) / "inbox"
@@ -319,6 +379,10 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(report["saved"], [])
             self.assertEqual(report["errors"], ["provider unavailable"])
             self.assertTrue((Path(tmp) / "reports" / f"{report['date']}.json").exists())
+            alert_path = Path(tmp) / "alerts" / f"{report['date']}.json"
+            self.assertTrue(alert_path.exists())
+            alert = json.loads(alert_path.read_text(encoding="utf-8"))
+            self.assertEqual(alert["alerts"][0]["code"], "learner_errors")
 
     def test_redacts_summaries_before_llm_distillation(self):
         with tempfile.TemporaryDirectory() as tmp:
