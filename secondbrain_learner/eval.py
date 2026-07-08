@@ -4,27 +4,33 @@ import json
 DEFAULT_RECALL_CASES = [
     {
         "id": "mcp_address",
-        "query": "What is the SecondBrain MCP address?",
+        "query": "SecondBrain MCP \u5730\u5740\u662f\u4ec0\u4e48\uff1f",
         "scope": "global:learning-digest",
-        "expected_any": ["mcp", "https://"],
+        "expected_any": ["mcp", "https://", "\u5730\u5740"],
     },
     {
         "id": "auto_upload",
-        "query": "Do agents automatically upload conversations?",
+        "query": "agent \u662f\u5426\u4f1a\u81ea\u52a8\u4e0a\u4f20\u5bf9\u8bdd\uff1f",
         "scope": "global:agent-rules",
-        "expected_any": ["not uploaded automatically", "user approval", "explicitly asks"],
+        "expected_any": [
+            "not uploaded automatically",
+            "user approval",
+            "explicitly asks",
+            "\u4e0d\u4f1a\u81ea\u52a8",
+            "\u7528\u6237\u660e\u786e",
+        ],
     },
     {
         "id": "deployment",
-        "query": "Where is SecondBrain deployed?",
+        "query": "SecondBrain \u90e8\u7f72\u5728\u54ea\u91cc\uff1f",
         "scope": "project:secondbrain",
-        "expected_any": ["/opt/secondbrain", "container", "deployed"],
+        "expected_any": ["/opt/secondbrain", "container", "deployed", "\u5bb9\u5668", "\u90e8\u7f72"],
     },
     {
         "id": "user_preferences",
-        "query": "What are the user's durable preferences?",
+        "query": "\u7528\u6237\u504f\u597d\u662f\u4ec0\u4e48\uff1f",
         "scope": "global:user-preferences",
-        "expected_any": ["prefers", "preference", "values"],
+        "expected_any": ["prefers", "preference", "values", "\u504f\u597d", "\u91cd\u89c6"],
     },
 ]
 

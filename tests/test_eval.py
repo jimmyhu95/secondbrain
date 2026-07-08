@@ -75,6 +75,29 @@ class RecallEvalTest(unittest.TestCase):
         self.assertEqual(report["passed"], 0)
         self.assertIn("recall unavailable", report["cases"][0]["error"])
 
+    def test_matches_unicode_escape_keywords(self):
+        mcp = FakeRecallMcp(
+            {
+                "global:agent-rules": {
+                    "results": [{"chunks": [{"content": "\u5bf9\u8bdd\u4e0d\u4f1a\u81ea\u52a8\u4e0a\u4f20\uff0c\u9700\u8981\u7528\u6237\u660e\u786e\u8981\u6c42\u3002"}]}]
+                }
+            }
+        )
+
+        report = evaluate_recall(
+            mcp,
+            cases=[
+                {
+                    "id": "auto_upload",
+                    "query": "agent \u662f\u5426\u4f1a\u81ea\u52a8\u4e0a\u4f20\u5bf9\u8bdd\uff1f",
+                    "scope": "global:agent-rules",
+                    "expected_any": ["\u4e0d\u4f1a\u81ea\u52a8"],
+                }
+            ],
+        )
+
+        self.assertEqual(report["passed"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
