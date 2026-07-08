@@ -10,10 +10,12 @@ from secondbrain_learner.learner import MemoryLearner
 class FakeMcp:
     def __init__(self, remote_results=None, documents=None):
         self.saved = []
+        self.recall_calls = []
         self.remote_results = remote_results if remote_results is not None else {"results": []}
         self.documents = documents or {}
 
     def recall(self, query, scope=None):
+        self.recall_calls.append({"query": query, "scope": scope})
         return self.remote_results
 
     def save(self, content, scope):
@@ -65,6 +67,31 @@ class RecordingLlm:
 class FailingLlm:
     def distill(self, summaries):
         raise RuntimeError("provider unavailable")
+
+
+class ExistingMemoryMcp(FakeMcp):
+    def recall(self, query, scope=None):
+        self.recall_calls.append({"query": query, "scope": scope})
+        if scope == "global:agent-rules" and "verify server state" in query:
+            return {
+                "results": [
+                    {
+                        "documentId": "existing-1",
+                        "chunks": [
+                            {
+                                "content": json.dumps(
+                                    {
+                                        "schema": "learned_memory.v1",
+                                        "scope": "global:agent-rules",
+                                        "content": "Agent must verify server state before claiming deployment success.",
+                                    }
+                                )
+                            }
+                        ],
+                    }
+                ]
+            }
+        return {"results": []}
 
 
 class MemoryLearnerTest(unittest.TestCase):
@@ -323,6 +350,107 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertNotIn("AIzaSy", json.dumps(llm.summaries))
             self.assertNotIn("example-secret-value", json.dumps(llm.summaries))
             self.assertEqual(len(report["rejected"]), 1)
+
+    def test_deduplicates_near_duplicate_candidates_in_same_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "candidate_memories": [
+                            {
+                                "type": "rule",
+                                "scope": "global:agent-rules",
+                                "content": "Agents must save only user-approved distilled summaries, never raw transcripts.",
+                                "confidence": 0.93,
+                            },
+                            {
+                                "type": "rule",
+                                "scope": "global:agent-rules",
+                                "content": "Agents must save only user approved distilled summaries and never raw transcripts.",
+                                "confidence": 0.91,
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mcp = FakeMcp()
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertEqual(len(report["deduped"]), 1)
+            self.assertEqual(report["deduped"][0]["reason"], "near duplicate in batch")
+
+    def test_deduplication_keeps_highest_confidence_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "candidate_memories": [
+                            {
+                                "type": "rule",
+                                "scope": "global:agent-rules",
+                                "content": "Agent must verify server state before claiming deployment success.",
+                                "confidence": 0.61,
+                            },
+                            {
+                                "type": "rule",
+                                "scope": "global:agent-rules",
+                                "content": "Agent must verify server state before claiming deployment success.",
+                                "confidence": 0.95,
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mcp = FakeMcp()
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertIn('"confidence": 0.95', mcp.saved[0]["content"])
+            self.assertEqual(report["review"], [])
+            self.assertEqual(len(report["deduped"]), 1)
+
+    def test_skips_candidate_when_existing_memory_is_similar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "candidate_memories": [
+                            {
+                                "type": "rule",
+                                "scope": "global:agent-rules",
+                                "content": "Agent must verify server state before claiming deployment success.",
+                                "confidence": 0.95,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mcp = ExistingMemoryMcp()
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(mcp.saved, [])
+            self.assertEqual(len(report["deduped"]), 1)
+            self.assertEqual(report["deduped"][0]["reason"], "similar existing memory")
+            self.assertGreaterEqual(len(mcp.recall_calls), 2)
 
 
 if __name__ == "__main__":

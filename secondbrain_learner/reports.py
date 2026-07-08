@@ -29,6 +29,8 @@ def render_markdown_report(report):
         f"- Saved memories: {len(safe_report.get('saved', []))}",
         f"- Review items: {len(safe_report.get('review', []))}",
         f"- Rejected items: {len(safe_report.get('rejected', []))}",
+        f"- Deduped items: {len(safe_report.get('deduped', []))}",
+        f"- Warnings: {len(safe_report.get('warnings', []))}",
         "",
         "## Saved Memories",
         "",
@@ -58,6 +60,20 @@ def render_markdown_report(report):
     if rejected:
         for item in rejected:
             lines.append(f"- {item.get('reason', 'rejected')}: {item.get('content', '')}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Deduped", ""])
+    deduped = safe_report.get("deduped", [])
+    if deduped:
+        for item in deduped:
+            lines.append(f"- {item.get('reason', 'duplicate')}: `{item.get('scope', 'unknown')}` - {item.get('content', '')}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Warnings", ""])
+    warnings = safe_report.get("warnings", [])
+    if warnings:
+        for warning in warnings:
+            lines.append(f"- {warning}")
     else:
         lines.append("- None")
     lines.extend(["", "## Agent Startup Digest", ""])

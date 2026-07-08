@@ -37,6 +37,13 @@ The wrapper still accepts hidden legacy aliases such as `save`, `recall`, `docum
 4. The agent calls `secondbrain_save(content, scope)` with the approved summary.
 5. The daily learner runs asynchronously, extracts high-confidence safe candidate memories, writes a report, and saves durable memories back to SecondBrain.
 
+Before saving, the learner performs lightweight quality checks:
+
+- Batch dedupe collapses near-identical candidates in the same scope and keeps the highest-confidence candidate.
+- Existing-memory dedupe compares high-confidence candidates with scoped recall results and skips candidates when a similar learned memory already exists.
+
+Skipped duplicates appear in the daily report as `deduped`; non-blocking recall problems appear as `warnings`.
+
 ## Configuration
 
 Copy the sample environment file and fill it with your own private values:

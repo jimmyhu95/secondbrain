@@ -40,6 +40,12 @@ scope 使用 project:<项目名>；全局偏好另存到 global:user-preferences
 
 敏感内容、低置信内容、冲突内容会进入 review/rejected，不会自动写入长期记忆。
 
+learner 还会做轻量去重：
+
+- 同一轮里相似候选会保留最高置信版本，其余进入 `deduped`。
+- 保存前会按 scope recall 已有 learned memory，发现相似内容时跳过重复保存。
+- 去重 recall 失败不会阻断学习，但会写入 `warnings`，方便运维排查。
+
 ## 4. Agent 应该怎么使用
 
 ### 会话开始 recall

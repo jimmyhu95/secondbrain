@@ -36,6 +36,32 @@ class ReportsTest(unittest.TestCase):
 
         self.assertEqual(json.loads(payload)["date"], "2026-07-06")
 
+    def test_renders_deduped_items_and_warnings(self):
+        report = {
+            "date": "2026-07-08",
+            "window_hours": 24,
+            "input_count": 2,
+            "saved": [],
+            "review": [],
+            "rejected": [],
+            "deduped": [
+                {
+                    "reason": "similar existing memory",
+                    "scope": "global:agent-rules",
+                    "content": "Agent must verify server state before claiming deployment success.",
+                }
+            ],
+            "warnings": ["existing-memory recall failed for scope project:demo"],
+            "startup_digest": [],
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Deduped", md)
+        self.assertIn("similar existing memory", md)
+        self.assertIn("Warnings", md)
+        self.assertIn("existing-memory recall failed", md)
+
 
 if __name__ == "__main__":
     unittest.main()
