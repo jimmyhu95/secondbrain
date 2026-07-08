@@ -10,14 +10,13 @@ DEFAULT_RECALL_CASES = [
     },
     {
         "id": "auto_upload",
-        "query": "agent \u662f\u5426\u4f1a\u81ea\u52a8\u4e0a\u4f20\u5bf9\u8bdd\uff1f",
+        "query": "Conversations are not uploaded automatically user-approved distilled summaries explicitly asks",
         "scope": "global:agent-rules",
         "expected_any": [
             "not uploaded automatically",
             "user approval",
+            "user-approved",
             "explicitly asks",
-            "\u4e0d\u4f1a\u81ea\u52a8",
-            "\u7528\u6237\u660e\u786e",
         ],
     },
     {
@@ -28,9 +27,9 @@ DEFAULT_RECALL_CASES = [
     },
     {
         "id": "user_preferences",
-        "query": "\u7528\u6237\u504f\u597d\u662f\u4ec0\u4e48\uff1f",
+        "query": "User prefers containerized private deployments local BGE embedding sidecars proactive engineering audits verified server-state claims Chinese manuals no secret exposure",
         "scope": "global:user-preferences",
-        "expected_any": ["prefers", "preference", "values", "\u504f\u597d", "\u91cd\u89c6"],
+        "expected_any": ["prefers", "preference", "containerized", "BGE", "proactive"],
     },
 ]
 

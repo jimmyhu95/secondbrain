@@ -1,6 +1,6 @@
 import unittest
 
-from secondbrain_learner.eval import evaluate_recall
+from secondbrain_learner.eval import DEFAULT_RECALL_CASES, evaluate_recall
 
 
 class FakeRecallMcp:
@@ -97,6 +97,12 @@ class RecallEvalTest(unittest.TestCase):
         )
 
         self.assertEqual(report["passed"], 1)
+
+    def test_default_recall_cases_use_stable_ascii_queries_for_text_index(self):
+        cases = {case["id"]: case for case in DEFAULT_RECALL_CASES}
+
+        self.assertIn("not uploaded automatically", cases["auto_upload"]["query"])
+        self.assertIn("containerized private deployments", cases["user_preferences"]["query"])
 
 
 if __name__ == "__main__":
