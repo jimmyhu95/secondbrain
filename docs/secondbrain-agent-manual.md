@@ -1,11 +1,11 @@
 ﻿# 私有 SecondBrain 与每日学习系统使用手册
 
-更新时间：2026-07-06
+更新时间：2026-07-08
 
 ## 1. 当前服务地址
 
-- MCP 地址：`{{MCP_URL}}`
-- Memory Admin：`{{MEMORY_ADMIN_URL}}`
+- MCP 地址：`https://mcp.megacube.top/`
+- Memory Admin：按服务器反向代理实际配置访问；服务器本机容器端口为 `127.0.0.1:3000`
 - 每日学习报告目录：`/opt/secondbrain/learning/reports/`
 - 每日学习定时器：`secondbrain-learner.timer`，每天服务器时间 03:30 运行
 
@@ -91,6 +91,8 @@ global:user-preferences
 global:agent-rules
 ```
 
+兼容说明：`tools/list` 只显示 `secondbrain_*` 工具。旧 agent 调用裸名如 `save`、`recall`，以及旧 `supermemory_*` 名称时，服务端会隐藏兼容转发；新配置不要继续使用旧名。
+
 ## 5. MCP 配置示例
 
 不同 agent 的 MCP 配置格式略有差异，核心是 HTTP MCP URL 加 Bearer Token：
@@ -128,4 +130,4 @@ OPENAI_MODEL={{OPENAI_MODEL}}
 - Docker 镜像：`secondbrain-learner:latest`
 - systemd timer：enabled / active
 - 下一次自动运行：每天 03:30 CST
-- 真实 smoke test：service 退出 0，模型无错误，MCP save/recall 成功，测试记忆已清理
+- 真实 smoke test：MCP health 正常，`tools/list` 只暴露 10 个 `secondbrain_*` 工具，`supermemory_recall` 兼容调用成功，learner dry-run 成功

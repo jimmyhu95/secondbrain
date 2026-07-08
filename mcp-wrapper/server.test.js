@@ -109,3 +109,21 @@ test('legacy recall remains callable as a hidden compatibility alias', async () 
   assert.equal(result.results[0].chunks[0].content, 'Remember the deployment choice.');
   assert.equal(result.results[0].title, 'Scoped memory');
 });
+
+test('supermemory-prefixed legacy aliases remain callable while hidden', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options = {}) => {
+    calls.push({ path, body: options.body ? JSON.parse(options.body) : undefined });
+    if (path === '/v3/search') return { results: [], total: 0 };
+    return { id: 'doc-supermemory-legacy', status: 'queued' };
+  });
+
+  await callTool('supermemory_save', { content: 'Legacy supermemory clients still work.', scope: 'Project A' });
+  const recall = await callTool('supermemory_recall', { query: 'legacy' });
+
+  assert.equal(calls[0].path, '/v3/documents');
+  assert.match(calls[0].body.content, /Legacy supermemory clients still work/);
+  assert.equal(calls[1].path, '/v3/search');
+  assert.equal(calls[1].body.q, 'legacy');
+  assert.deepEqual(recall, { results: [], total: 0 });
+});

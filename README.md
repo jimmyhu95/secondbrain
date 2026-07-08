@@ -27,7 +27,7 @@ The system is designed around one rule: conversations are not uploaded automatic
 - `secondbrain_document_reprocess`
 - `secondbrain_document_update_metadata`
 
-The wrapper still accepts legacy names such as `save`, `recall`, and `document_list` for compatibility, but new agents should use `secondbrain_*`.
+The wrapper still accepts hidden legacy aliases such as `save`, `recall`, `document_list`, and older `supermemory_*` tool names for compatibility, but new agents should use `secondbrain_*`.
 
 ## Memory Workflow
 

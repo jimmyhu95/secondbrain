@@ -30,6 +30,7 @@ function listTools() {
 
 function normalizeToolName(name) {
   if (typeof name !== 'string') return name;
+  if (name.startsWith('supermemory_')) return `secondbrain_${name.slice('supermemory_'.length)}`;
   return name.startsWith('secondbrain_') ? name : `secondbrain_${name}`;
 }
 

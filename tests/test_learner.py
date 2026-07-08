@@ -53,6 +53,15 @@ class EmptyLlm:
         return []
 
 
+class RecordingLlm:
+    def __init__(self):
+        self.summaries = None
+
+    def distill(self, summaries):
+        self.summaries = summaries
+        return []
+
+
 class FailingLlm:
     def distill(self, summaries):
         raise RuntimeError("provider unavailable")
@@ -283,6 +292,37 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(report["saved"], [])
             self.assertEqual(report["errors"], ["provider unavailable"])
             self.assertTrue((Path(tmp) / "reports" / f"{report['date']}.json").exists())
+
+    def test_redacts_summaries_before_llm_distillation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            (inbox / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "session_summary.v1",
+                        "session_id": "local",
+                        "facts": ["Google key " + "AIzaSy" + ("A" * 33)],
+                        "candidate_memories": [
+                            {
+                                "type": "secret",
+                                "scope": "global:user-profile",
+                                "content": "OPENAI_API_KEY=example-secret-value",
+                                "confidence": 0.95,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            llm = RecordingLlm()
+            learner = MemoryLearner(self.make_config(tmp, dry_run=True), mcp=FakeMcp(), llm=llm)
+
+            report = learner.run_once()
+
+            self.assertNotIn("AIzaSy", json.dumps(llm.summaries))
+            self.assertNotIn("example-secret-value", json.dumps(llm.summaries))
+            self.assertEqual(len(report["rejected"]), 1)
 
 
 if __name__ == "__main__":

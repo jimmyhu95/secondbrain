@@ -22,7 +22,7 @@ class MemoryLearner:
         errors = []
         if summaries:
             try:
-                candidates.extend(self.llm.distill(summaries))
+                candidates.extend(self.llm.distill(_redact_summary_values(summaries)))
             except Exception as exc:
                 errors.append(str(exc))
         report = self._route_candidates(summaries, candidates, errors)
@@ -195,6 +195,16 @@ def _parse_json_object(value):
         return json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
+
+
+def _redact_summary_values(value):
+    if isinstance(value, str):
+        return redact_sensitive(value)
+    if isinstance(value, list):
+        return [_redact_summary_values(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_summary_values(item) for key, item in value.items()}
+    return value
 
 
 def _candidate_memories_from_summaries(summaries):
