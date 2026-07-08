@@ -55,3 +55,6 @@ class McpClient:
 
     def document_list(self):
         return self.call_tool("secondbrain_document_list", {})
+
+    def document_get(self, document_id):
+        return self.call_tool("secondbrain_document_get", {"documentId": document_id})

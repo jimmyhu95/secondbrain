@@ -8,9 +8,10 @@ from secondbrain_learner.learner import MemoryLearner
 
 
 class FakeMcp:
-    def __init__(self, remote_results=None):
+    def __init__(self, remote_results=None, documents=None):
         self.saved = []
         self.remote_results = remote_results if remote_results is not None else {"results": []}
+        self.documents = documents or {}
 
     def recall(self, query, scope=None):
         return self.remote_results
@@ -18,6 +19,9 @@ class FakeMcp:
     def save(self, content, scope):
         self.saved.append({"content": content, "scope": scope})
         return {"id": f"saved-{len(self.saved)}"}
+
+    def document_get(self, document_id):
+        return self.documents[document_id]
 
 
 class FakeLlm:
@@ -190,6 +194,79 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(mcp.saved[0]["scope"], "global:agent-rules")
             self.assertIn("verify server state", mcp.saved[0]["content"])
             self.assertEqual(report["input_count"], 1)
+
+    def test_fetches_full_remote_document_when_search_chunk_is_partial_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            full_summary = {
+                "schema": "session_summary.v1",
+                "session_id": "remote-large-session",
+                "candidate_memories": [
+                    {
+                        "type": "architecture",
+                        "scope": "project:secondbrain",
+                        "content": "SecondBrain learner should fetch full remote documents before parsing summaries.",
+                        "confidence": 0.95,
+                    }
+                ],
+            }
+            remote_results = {
+                "results": [
+                    {
+                        "documentId": "remote-large-1",
+                        "chunks": [
+                            {"content": '{"schema":"session_summary.v1","candidate_memories":['}
+                        ],
+                    }
+                ]
+            }
+            mcp = FakeMcp(
+                remote_results=remote_results,
+                documents={"remote-large-1": {"content": json.dumps(full_summary)}},
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 1)
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertIn("fetch full remote documents", mcp.saved[0]["content"])
+
+    def test_does_not_reprocess_remote_summary_document_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            full_summary = {
+                "schema": "session_summary.v1",
+                "session_id": "remote-repeat-session",
+                "candidate_memories": [
+                    {
+                        "type": "rule",
+                        "scope": "global:agent-rules",
+                        "content": "Remote session summaries should only be learned once.",
+                        "confidence": 0.95,
+                    }
+                ],
+            }
+            remote_results = {
+                "results": [
+                    {
+                        "documentId": "remote-repeat-1",
+                        "chunks": [{"content": '{"schema":"session_summary.v1"'}],
+                    }
+                ]
+            }
+            documents = {"remote-repeat-1": {"content": json.dumps(full_summary)}}
+            first_mcp = FakeMcp(remote_results=remote_results, documents=documents)
+            first = MemoryLearner(self.make_config(tmp), mcp=first_mcp, llm=EmptyLlm())
+
+            first_report = first.run_once()
+
+            second_mcp = FakeMcp(remote_results=remote_results, documents=documents)
+            second = MemoryLearner(self.make_config(tmp), mcp=second_mcp, llm=EmptyLlm())
+            second_report = second.run_once()
+
+            self.assertEqual(first_report["input_count"], 1)
+            self.assertEqual(len(first_mcp.saved), 1)
+            self.assertEqual(second_report["input_count"], 0)
+            self.assertEqual(second_mcp.saved, [])
 
     def test_llm_failure_writes_error_report_without_crashing(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -13,6 +13,7 @@ class MemoryLearner:
         self.config = config
         self.mcp = mcp or McpClient(config.mcp_url, config.mcp_bearer_token)
         self.llm = llm or LlmClient(config.openai_base_url, config.openai_api_key, config.openai_model)
+        self._loaded_remote_document_ids = set()
 
     def run_once(self):
         self.config.ensure_dirs()
@@ -26,6 +27,8 @@ class MemoryLearner:
                 errors.append(str(exc))
         report = self._route_candidates(summaries, candidates, errors)
         self._write_outputs(report)
+        if not self.config.dry_run and not report["errors"]:
+            self._mark_remote_documents_processed()
         return report
 
     def _load_summaries(self):
@@ -51,13 +54,60 @@ class MemoryLearner:
         except Exception:
             return []
         remote = []
+        processed_documents = self._processed_remote_document_ids()
+        seen_documents = set()
         for item in result.get("results", []) if isinstance(result, dict) else []:
+            document_id = item.get("documentId") or item.get("id")
+            if document_id and document_id in processed_documents:
+                continue
             for chunk in item.get("chunks", []) or []:
                 content = chunk.get("content", "")
                 parsed = _parse_json_object(content)
                 if parsed and parsed.get("schema") == "session_summary.v1":
                     remote.append(parsed)
+                    if document_id:
+                        self._loaded_remote_document_ids.add(document_id)
+                    break
+            else:
+                if document_id and document_id not in seen_documents:
+                    seen_documents.add(document_id)
+                    parsed = self._load_remote_summary_document(document_id)
+                    if parsed:
+                        remote.append(parsed)
+                        self._loaded_remote_document_ids.add(document_id)
         return remote
+
+    def _load_remote_summary_document(self, document_id):
+        try:
+            document = self.mcp.document_get(document_id)
+        except Exception:
+            return None
+        if not isinstance(document, dict):
+            return None
+        for key in ("content", "raw", "summary"):
+            parsed = _parse_json_object(document.get(key))
+            if parsed and parsed.get("schema") == "session_summary.v1":
+                return parsed
+        return None
+
+    def _processed_remote_document_ids(self):
+        path = self.config.data_dir / "state" / "processed_remote_documents.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return set()
+        if not isinstance(data, list):
+            return set()
+        return {str(item) for item in data}
+
+    def _mark_remote_documents_processed(self):
+        if not self._loaded_remote_document_ids:
+            return
+        path = self.config.data_dir / "state" / "processed_remote_documents.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        processed = self._processed_remote_document_ids()
+        processed.update(self._loaded_remote_document_ids)
+        path.write_text(json.dumps(sorted(processed), ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _route_candidates(self, summaries, candidates, errors):
         today = datetime.now().strftime("%Y-%m-%d")
