@@ -31,6 +31,71 @@ test('secondbrain_save encodes scope in content without passing containerTag ups
   assert.match(calls[0].body.content, /\[\[memory_scope:Project%20A\]\]/);
 });
 
+test('secondbrain_save sends unicode content as ascii-safe storage tokens upstream', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, rawBody: options.body, body: JSON.parse(options.body) });
+    return { id: 'doc-unicode', status: 'queued' };
+  });
+
+  await callTool('secondbrain_save', { content: '中文编码测试：用户偏好容器化部署。', scope: '项目A' });
+
+  assert.equal(calls[0].path, '/v3/documents');
+  assert.equal(calls[0].rawBody.includes('中文'), false);
+  assert.match(calls[0].body.content, /~u4e2d~~u6587~~u7f16~~u7801~~u6d4b~~u8bd5~/);
+  assert.match(calls[0].body.content, /\[\[memory_scope:%E9%A1%B9%E7%9B%AEA\]\]/);
+});
+
+test('secondbrain_recall sends unicode query as ascii-safe storage tokens upstream', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, rawBody: options.body, body: JSON.parse(options.body) });
+    return { results: [], total: 0 };
+  });
+
+  await callTool('secondbrain_recall', { query: '用户偏好是什么？', scope: '项目A' });
+
+  assert.equal(calls[0].path, '/v3/search');
+  assert.equal(calls[0].rawBody.includes('用户'), false);
+  assert.equal(calls[0].body.query, '~u7528~~u6237~~u504f~~u597d~~u662f~~u4ec0~~u4e48~~uff1f~');
+});
+
+test('secondbrain_recall decodes stored unicode tokens before returning results', async () => {
+  const callTool = createCallTool(async () => ({
+    results: [
+      {
+        documentId: 'unicode-doc',
+        title: '~u4e2d~~u6587~~u8bb0~~u5fc6~ [[memory_scope:Project%20A]]',
+        chunks: [
+          {
+            content: '~u4e2d~~u6587~~u7f16~~u7801~~u6d4b~~u8bd5~~uff1a~~u7528~~u6237~~u504f~~u597d~~u5bb9~~u5668~~u5316~~u90e8~~u7f72~~u3002~\n\n[[memory_scope:Project%20A]]',
+            score: 0.9,
+          },
+        ],
+      },
+    ],
+    total: 1,
+  }));
+
+  const result = await callTool('secondbrain_recall', { query: '中文编码测试', scope: 'Project A' });
+
+  assert.equal(result.results[0].title, '中文记忆');
+  assert.equal(result.results[0].chunks[0].content, '中文编码测试：用户偏好容器化部署。');
+});
+
+test('secondbrain_document_get decodes stored unicode tokens before returning details', async () => {
+  const callTool = createCallTool(async () => ({
+    id: 'unicode-doc',
+    title: '~u4e2d~~u6587~~u8bb0~~u5fc6~',
+    content: '~u4e2d~~u6587~~u7f16~~u7801~~u6d4b~~u8bd5~',
+  }));
+
+  const result = await callTool('secondbrain_document_get', { documentId: 'unicode-doc' });
+
+  assert.equal(result.title, '中文记忆');
+  assert.equal(result.content, '中文编码测试');
+});
+
 test('legacy save remains callable as a hidden compatibility alias', async () => {
   const calls = [];
   const callTool = createCallTool(async (path, options) => {

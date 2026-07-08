@@ -78,6 +78,21 @@ async function upstream(path, options = {}) {
   return body;
 }
 
+function stringifyUpstreamJson(value) {
+  return JSON.stringify(value).replace(/[^\x00-\x7F]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+function encodeStoredText(value) {
+  return String(value ?? '').replace(/[^\x00-\x7F]/g, char => `~u${char.charCodeAt(0).toString(16).padStart(4, '0')}~`);
+}
+
+function decodeStoredText(value) {
+  if (typeof value !== 'string') return value;
+  return value
+    .replace(/~u([0-9a-fA-F]{4})~/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
 function normalizeScope(scope) {
   if (typeof scope !== 'string') return '';
   return scope.trim();
@@ -90,7 +105,8 @@ function scopeMarker(scope) {
 
 function encodeScopedContent(content, scope) {
   const marker = scopeMarker(scope);
-  return marker ? `${content}\n\n${marker}` : content;
+  const safeContent = encodeStoredText(content);
+  return marker ? `${safeContent}\n\n${marker}` : safeContent;
 }
 
 function stripScopeMarkers(value) {
@@ -105,13 +121,13 @@ function cloneAndCleanResult(result) {
   if (!result || typeof result !== 'object') return result;
   const next = { ...result };
   for (const key of ['content', 'title', 'summary']) {
-    if (typeof next[key] === 'string') next[key] = stripScopeMarkers(next[key]);
+    if (typeof next[key] === 'string') next[key] = decodeStoredText(stripScopeMarkers(next[key]));
   }
   if (Array.isArray(next.chunks)) {
     next.chunks = next.chunks.map(chunk => {
       if (!chunk || typeof chunk !== 'object') return chunk;
       const cleanChunk = { ...chunk };
-      if (typeof cleanChunk.content === 'string') cleanChunk.content = stripScopeMarkers(cleanChunk.content);
+      if (typeof cleanChunk.content === 'string') cleanChunk.content = decodeStoredText(stripScopeMarkers(cleanChunk.content));
       return cleanChunk;
     });
   }
@@ -140,11 +156,11 @@ function createCallTool(upstreamImpl = upstream) {
     switch (normalizeToolName(name)) {
     case 'secondbrain_recall':
       return filterScopedSearchResults(
-        await upstreamImpl('/v3/search', { method: 'POST', body: JSON.stringify({ q: args.query, query: args.query, limit: args.scope ? 20 : undefined }) }),
+        await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: encodeStoredText(args.query), query: encodeStoredText(args.query), limit: args.scope ? 20 : undefined }) }),
         args.scope,
       );
     case 'secondbrain_save':
-      return await upstreamImpl('/v3/documents', { method: 'POST', body: JSON.stringify({ content: encodeScopedContent(args.content, args.scope) }) });
+      return await upstreamImpl('/v3/documents', { method: 'POST', body: stringifyUpstreamJson({ content: encodeScopedContent(args.content, args.scope) }) });
     case 'secondbrain_forget': {
       const id = args.id || args.content_or_id;
       if (!id) throw new Error('id or content_or_id is required');
@@ -153,17 +169,17 @@ function createCallTool(upstreamImpl = upstream) {
     case 'secondbrain_profile':
       return await upstreamImpl('/v3/profile', { method: 'GET' });
     case 'secondbrain_document_search':
-      return await upstreamImpl('/v3/search', { method: 'POST', body: JSON.stringify({ q: args.query, query: args.query, type: 'document', containerTag: args.containerTag || undefined }) });
+      return await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: encodeStoredText(args.query), query: encodeStoredText(args.query), type: 'document', containerTag: args.containerTag || undefined }) });
     case 'secondbrain_document_list':
       return await upstreamImpl('/v3/documents', { method: 'GET' });
     case 'secondbrain_document_get':
-      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'GET' });
+      return cloneAndCleanResult(await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'GET' }));
     case 'secondbrain_document_delete':
       return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'DELETE' });
     case 'secondbrain_document_reprocess':
       return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}/reprocess`, { method: 'POST' });
     case 'secondbrain_document_update_metadata':
-      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'PATCH', body: JSON.stringify({ metadata: args.metadata }) });
+      return await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'PATCH', body: stringifyUpstreamJson({ metadata: args.metadata }) });
     default:
       throw new Error(`unknown tool: ${name}`);
     }
@@ -212,9 +228,12 @@ if (require.main === module) {
 
 module.exports = {
   createCallTool,
+  decodeStoredText,
+  encodeStoredText,
   encodeScopedContent,
   filterScopedSearchResults,
   listTools,
   scopeMarker,
+  stringifyUpstreamJson,
   stripScopeMarkers,
 };
