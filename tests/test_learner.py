@@ -1,7 +1,9 @@
 ﻿import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from secondbrain_learner.config import LearnerConfig
 from secondbrain_learner.learner import MemoryLearner
@@ -135,6 +137,25 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "reports" / f"{report['date']}.md").exists())
             self.assertTrue((Path(tmp) / "reports" / f"{report['date']}.json").exists())
             self.assertTrue((Path(tmp) / "review" / f"{report['date']}.json").exists())
+
+    def test_report_date_uses_beijing_timezone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixed_utc_now = datetime(2026, 7, 8, 19, 30, tzinfo=timezone.utc)
+
+            class FixedDateTime:
+                @classmethod
+                def now(cls, tz=None):
+                    if tz is None:
+                        return fixed_utc_now.replace(tzinfo=None)
+                    return fixed_utc_now.astimezone(tz)
+
+            learner = MemoryLearner(self.make_config(tmp), mcp=FakeMcp(), llm=EmptyLlm())
+
+            with patch("secondbrain_learner.learner.datetime", FixedDateTime):
+                report = learner.run_once()
+
+            self.assertEqual(report["date"], "2026-07-09")
+            self.assertTrue((Path(tmp) / "reports" / "2026-07-09.json").exists())
 
     def test_dry_run_does_not_save(self):
         with tempfile.TemporaryDirectory() as tmp:

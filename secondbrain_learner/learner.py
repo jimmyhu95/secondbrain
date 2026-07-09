@@ -2,8 +2,9 @@ import hashlib
 import json
 import re
 from difflib import SequenceMatcher
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .llm import LlmClient
 from .mcp_client import McpClient
@@ -12,6 +13,7 @@ from .reports import render_markdown_report, report_to_json
 from .sanitize import redact_sensitive, sensitivity_reasons
 
 SIMILARITY_THRESHOLD = 0.9
+DEFAULT_REPORT_TIMEZONE = "Asia/Shanghai"
 
 
 class MemoryLearner:
@@ -171,7 +173,7 @@ class MemoryLearner:
         path.write_text(json.dumps(sorted(processed), ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _route_candidates(self, summaries, candidates, errors, llm_info):
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = _report_date(self.config)
         report = {
             "date": today,
             "window_hours": self.config.window_hours,
@@ -371,6 +373,20 @@ def _format_memory(candidate):
         "observed_at": datetime.now().isoformat(timespec="seconds"),
     }
     return json.dumps(payload, ensure_ascii=False)
+
+
+def _report_date(config):
+    return datetime.now(_report_timezone(config)).strftime("%Y-%m-%d")
+
+
+def _report_timezone(config):
+    name = getattr(config, "report_timezone", DEFAULT_REPORT_TIMEZONE) or DEFAULT_REPORT_TIMEZONE
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        if name == DEFAULT_REPORT_TIMEZONE:
+            return timezone(timedelta(hours=8), DEFAULT_REPORT_TIMEZONE)
+        raise
 
 
 def _parse_json_object(value):

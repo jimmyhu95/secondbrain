@@ -24,6 +24,7 @@ class LearnerConfig:
     review_confidence: float
     dry_run: bool
     delete_enabled: bool
+    report_timezone: str = "Asia/Shanghai"
 
     @classmethod
     def from_env(cls):
@@ -40,6 +41,7 @@ class LearnerConfig:
             review_confidence=float(os.getenv("LEARNER_REVIEW_CONFIDENCE", "0.60")),
             dry_run=_bool_env("LEARNER_DRY_RUN", False),
             delete_enabled=_bool_env("LEARNER_DELETE_ENABLED", False),
+            report_timezone=os.getenv("LEARNER_REPORT_TIMEZONE", os.getenv("TZ", "Asia/Shanghai")),
         )
 
     def ensure_dirs(self):
