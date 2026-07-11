@@ -15,9 +15,9 @@ const secondbrainTools = [
   { name: 'secondbrain_recall', description: 'Search SecondBrain private memories.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' } }, required: ['query'] } },
   { name: 'secondbrain_save', description: 'Save a private memory to SecondBrain.', inputSchema: { type: 'object', properties: { content: { type: 'string' }, scope: { type: 'string' } }, required: ['content'] } },
   { name: 'secondbrain_forget', description: 'Delete or invalidate a SecondBrain memory.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, content_or_id: { type: 'string' }, scope: { type: 'string' } } } },
-  { name: 'secondbrain_profile', description: 'Get SecondBrain profile context.', inputSchema: { type: 'object', properties: { scope: { type: 'string' } } } },
+  { name: 'secondbrain_profile', description: 'Get SecondBrain wrapper profile and capabilities.', inputSchema: { type: 'object', properties: { scope: { type: 'string' } } } },
   { name: 'secondbrain_document_search', description: 'Search uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, containerTag: { type: 'string' } }, required: ['query'] } },
-  { name: 'secondbrain_document_list', description: 'List uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { containerTag: { type: 'string' }, status: { type: 'string' } } } },
+  { name: 'secondbrain_document_list', description: 'List uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { limit: { type: 'number' }, page: { type: 'number' }, type: { type: 'string' }, status: { type: 'string' } } } },
   { name: 'secondbrain_document_get', description: 'Get SecondBrain document metadata/details.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
   { name: 'secondbrain_document_delete', description: 'Delete a SecondBrain document.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
   { name: 'secondbrain_document_reprocess', description: 'Reprocess a SecondBrain document.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
@@ -134,6 +134,36 @@ function cloneAndCleanResult(result) {
   return next;
 }
 
+function cloneAndCleanCollection(result) {
+  if (!result || typeof result !== 'object') return result;
+  const next = { ...result };
+  for (const key of ['memories', 'documents', 'results']) {
+    if (Array.isArray(next[key])) next[key] = next[key].map(cloneAndCleanResult);
+  }
+  return next;
+}
+
+function localProfile() {
+  return {
+    service: 'secondbrain-mcp',
+    upstream: {
+      recall: '/v3/search',
+      save: '/v3/documents',
+      document_list: '/v3/documents/list',
+      document_get: '/v3/documents/{documentId}',
+      profile: null,
+    },
+    capabilities: {
+      recall: true,
+      save: true,
+      document_get: true,
+      document_list: true,
+      full_export: true,
+      profile: 'local',
+    },
+  };
+}
+
 function filterScopedSearchResults(searchResult, scope) {
   const marker = scopeMarker(scope);
   if (!searchResult || !Array.isArray(searchResult.results)) return searchResult;
@@ -167,11 +197,11 @@ function createCallTool(upstreamImpl = upstream) {
       return await upstreamImpl(`/v3/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
     }
     case 'secondbrain_profile':
-      return await upstreamImpl('/v3/profile', { method: 'GET' });
+      return localProfile();
     case 'secondbrain_document_search':
       return await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: encodeStoredText(args.query), query: encodeStoredText(args.query), type: 'document', containerTag: args.containerTag || undefined }) });
     case 'secondbrain_document_list':
-      return await upstreamImpl('/v3/documents', { method: 'GET' });
+      return cloneAndCleanCollection(await upstreamImpl('/v3/documents/list', { method: 'POST', body: stringifyUpstreamJson({ limit: args.limit, page: args.page, type: args.type, status: args.status }) }));
     case 'secondbrain_document_get':
       return cloneAndCleanResult(await upstreamImpl(`/v3/documents/${encodeURIComponent(args.documentId)}`, { method: 'GET' }));
     case 'secondbrain_document_delete':

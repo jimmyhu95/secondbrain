@@ -96,6 +96,47 @@ test('secondbrain_document_get decodes stored unicode tokens before returning de
   assert.equal(result.content, '中文编码测试');
 });
 
+test('secondbrain_document_list uses upstream list endpoint and cleans returned memories', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, method: options.method, body: JSON.parse(options.body) });
+    return {
+      memories: [
+        {
+          id: 'doc-1',
+          title: '~u4e2d~~u6587~~u8bb0~~u5fc6~ [[memory_scope:Project%20A]]',
+          summary: '~u4e2d~~u6587~~u6458~~u8981~',
+        },
+      ],
+      pagination: { currentPage: 2, limit: 1, totalItems: 54, totalPages: 54 },
+    };
+  });
+
+  const result = await callTool('secondbrain_document_list', { limit: 1, page: 2 });
+
+  assert.equal(calls[0].path, '/v3/documents/list');
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(calls[0].body, { limit: 1, page: 2 });
+  assert.equal(result.memories[0].title, '\u4e2d\u6587\u8bb0\u5fc6');
+  assert.equal(result.memories[0].summary, '\u4e2d\u6587\u6458\u8981');
+  assert.deepEqual(result.pagination, { currentPage: 2, limit: 1, totalItems: 54, totalPages: 54 });
+});
+
+test('secondbrain_profile returns local wrapper capabilities without upstream profile route', async () => {
+  let upstreamCalled = false;
+  const callTool = createCallTool(async () => {
+    upstreamCalled = true;
+    throw new Error('profile route should not be called');
+  });
+
+  const result = await callTool('secondbrain_profile');
+
+  assert.equal(upstreamCalled, false);
+  assert.equal(result.service, 'secondbrain-mcp');
+  assert.equal(result.capabilities.document_list, true);
+  assert.equal(result.upstream.document_list, '/v3/documents/list');
+});
+
 test('legacy save remains callable as a hidden compatibility alias', async () => {
   const calls = [];
   const callTool = createCallTool(async (path, options) => {
