@@ -25,7 +25,7 @@ class MemoryLearner:
         self._loaded_remote_document_ids = set()
         self._loaded_local_inbox_ids = set()
         self._inputs = []
-        self._mcp_stats = {"recall_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
+        self._mcp_stats = {"recall_calls": 0, "document_list_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
         self._remote_summary_candidate_count = 0
 
     def run_once(self):
@@ -55,7 +55,7 @@ class MemoryLearner:
         self._loaded_remote_document_ids = set()
         self._loaded_local_inbox_ids = set()
         self._inputs = []
-        self._mcp_stats = {"recall_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
+        self._mcp_stats = {"recall_calls": 0, "document_list_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
         self._remote_summary_candidate_count = 0
 
     def _load_summaries(self):
@@ -93,13 +93,15 @@ class MemoryLearner:
         try:
             result = self._mcp_recall("session_summary.v1 user-approved session summary", scope=None)
         except Exception:
-            return []
+            result = {}
         remote = []
         processed_documents = self._processed_remote_document_ids()
         seen_documents = set()
         for item in result.get("results", []) if isinstance(result, dict) else []:
             self._remote_summary_candidate_count += 1
             document_id = item.get("documentId") or item.get("id")
+            if document_id:
+                seen_documents.add(document_id)
             if document_id and document_id in processed_documents:
                 continue
             for chunk in item.get("chunks", []) or []:
@@ -112,13 +114,44 @@ class MemoryLearner:
                         self._inputs.append(_input_record("remote", document_id, parsed))
                     break
             else:
-                if document_id and document_id not in seen_documents:
-                    seen_documents.add(document_id)
+                if document_id:
                     parsed = self._load_remote_summary_document(document_id)
                     if parsed:
                         remote.append(parsed)
                         self._loaded_remote_document_ids.add(document_id)
                         self._inputs.append(_input_record("remote", document_id, parsed))
+        remote.extend(self._load_remote_summaries_from_document_list(processed_documents, seen_documents))
+        return remote
+
+    def _load_remote_summaries_from_document_list(self, processed_documents, seen_documents):
+        remote = []
+        page = 1
+        limit = 25
+        while len(remote) < self.config.max_summaries:
+            try:
+                listing = self._mcp_document_list(limit=limit, page=page)
+            except Exception:
+                return remote
+            memories = _document_list_items(listing)
+            for item in memories:
+                document_id = item.get("id") or item.get("documentId")
+                if not document_id or document_id in processed_documents or document_id in seen_documents:
+                    continue
+                seen_documents.add(document_id)
+                parsed = self._load_remote_summary_document(document_id)
+                if parsed:
+                    remote.append(parsed)
+                    self._loaded_remote_document_ids.add(document_id)
+                    self._inputs.append(_input_record("remote", document_id, parsed))
+                    if len(remote) >= self.config.max_summaries:
+                        break
+            if len(remote) >= self.config.max_summaries or not memories:
+                break
+            pagination = listing.get("pagination", {}) if isinstance(listing, dict) else {}
+            total_pages = int(pagination.get("totalPages") or page)
+            if page >= total_pages:
+                break
+            page += 1
         return remote
 
     def _load_remote_summary_document(self, document_id):
@@ -279,6 +312,14 @@ class MemoryLearner:
             self._mcp_stats["errors"] += 1
             raise
 
+    def _mcp_document_list(self, limit=None, page=None):
+        self._mcp_stats["document_list_calls"] += 1
+        try:
+            return self.mcp.document_list(limit=limit, page=page)
+        except Exception:
+            self._mcp_stats["errors"] += 1
+            raise
+
     def _mcp_save(self, content, scope):
         self._mcp_stats["save_calls"] += 1
         try:
@@ -401,6 +442,16 @@ def _parse_json_object(value):
         return json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
+
+
+def _document_list_items(listing):
+    if not isinstance(listing, dict):
+        return []
+    for key in ("memories", "documents", "results"):
+        value = listing.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    return []
 
 
 def _similar_candidate(candidate, routed):

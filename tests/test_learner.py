@@ -11,12 +11,14 @@ from secondbrain_learner.memory_state import LearningState
 
 
 class FakeMcp:
-    def __init__(self, remote_results=None, documents=None):
+    def __init__(self, remote_results=None, documents=None, document_pages=None):
         self.saved = []
         self.recall_calls = []
+        self.document_list_calls = []
         self.document_get_calls = []
         self.remote_results = remote_results if remote_results is not None else {"results": []}
         self.documents = documents or {}
+        self.document_pages = document_pages or {}
 
     def recall(self, query, scope=None):
         self.recall_calls.append({"query": query, "scope": scope})
@@ -29,6 +31,11 @@ class FakeMcp:
     def document_get(self, document_id):
         self.document_get_calls.append(document_id)
         return self.documents[document_id]
+
+    def document_list(self, limit=None, page=None):
+        page = page or 1
+        self.document_list_calls.append({"limit": limit, "page": page})
+        return self.document_pages.get(page, {"memories": [], "pagination": {"currentPage": page, "limit": limit, "totalItems": 0, "totalPages": 1}})
 
 
 class FakeLlm:
@@ -290,6 +297,98 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(report["input_count"], 1)
             self.assertEqual(len(mcp.saved), 1)
             self.assertIn("fetch full remote documents", mcp.saved[0]["content"])
+
+    def test_discovers_remote_session_summaries_from_document_list_when_recall_returns_false_positives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = {
+                "schema": "session_summary.v1",
+                "session_id": "remote-list-session",
+                "candidate_memories": [
+                    {
+                        "type": "preference",
+                        "scope": "global:user-preferences",
+                        "content": "User wants daily learner to scan document_list for approved summaries.",
+                        "confidence": 0.93,
+                    }
+                ],
+            }
+            remote_results = {
+                "results": [
+                    {
+                        "documentId": "learned-memory-1",
+                        "chunks": [
+                            {
+                                "content": json.dumps(
+                                    {
+                                        "schema": "learned_memory.v1",
+                                        "content": "Agents save user-approved session_summary.v1 summaries.",
+                                    }
+                                )
+                            }
+                        ],
+                    }
+                ]
+            }
+            mcp = FakeMcp(
+                remote_results=remote_results,
+                document_pages={
+                    1: {
+                        "memories": [{"id": "summary-list-1", "title": "session summary"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={
+                    "learned-memory-1": {"content": json.dumps({"schema": "learned_memory.v1", "content": "not a summary"})},
+                    "summary-list-1": {"content": json.dumps(summary)},
+                },
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 1)
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertIn("scan document_list", mcp.saved[0]["content"])
+            self.assertGreaterEqual(len(mcp.document_list_calls), 1)
+            self.assertIn("summary-list-1", mcp.document_get_calls)
+
+    def test_document_list_discovery_runs_when_recall_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = {
+                "schema": "session_summary.v1",
+                "session_id": "remote-list-after-recall-error",
+                "candidate_memories": [
+                    {
+                        "type": "rule",
+                        "scope": "global:agent-rules",
+                        "content": "Learner should still scan document_list when recall is unavailable.",
+                        "confidence": 0.93,
+                    }
+                ],
+            }
+
+            class RecallFailingMcp(FakeMcp):
+                def recall(self, query, scope=None):
+                    self.recall_calls.append({"query": query, "scope": scope})
+                    raise RuntimeError("recall unavailable")
+
+            mcp = RecallFailingMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "summary-list-2", "title": "session summary"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={"summary-list-2": {"content": json.dumps(summary)}},
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 1)
+            self.assertEqual(len(mcp.saved), 1)
+            self.assertIn("recall is unavailable", mcp.saved[0]["content"])
+            self.assertGreaterEqual(report["mcp_stats"]["errors"], 1)
 
     def test_does_not_reprocess_remote_summary_document_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
