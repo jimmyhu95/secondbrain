@@ -106,8 +106,17 @@ class ExistingMemoryMcp(FakeMcp):
         return {"results": []}
 
 
+def write_processed_remote_documents(data_dir, document_ids):
+    state_dir = Path(data_dir) / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "processed_remote_documents.json").write_text(
+        json.dumps(document_ids),
+        encoding="utf-8",
+    )
+
+
 class MemoryLearnerTest(unittest.TestCase):
-    def make_config(self, data_dir, dry_run=False):
+    def make_config(self, data_dir, dry_run=False, max_summaries=10):
         return LearnerConfig(
             mcp_url="https://mcp.example/",
             mcp_bearer_token="token",
@@ -116,7 +125,7 @@ class MemoryLearnerTest(unittest.TestCase):
             openai_model="gpt-test",
             data_dir=Path(data_dir),
             window_hours=24,
-            max_summaries=10,
+            max_summaries=max_summaries,
             auto_save_confidence=0.85,
             review_confidence=0.6,
             dry_run=dry_run,
@@ -351,6 +360,130 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertIn("scan document_list", mcp.saved[0]["content"])
             self.assertGreaterEqual(len(mcp.document_list_calls), 1)
             self.assertIn("summary-list-1", mcp.document_get_calls)
+            self.assertEqual(report["run_status"], "learned")
+            self.assertEqual(report["discovery"]["session_summaries_found"], 1)
+            self.assertEqual(report["discovery"]["session_summaries_pending"], 1)
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 0)
+            processed = json.loads(
+                (Path(tmp) / "state" / "processed_remote_documents.json").read_text(encoding="utf-8")
+            )
+            self.assertIn("summary-list-1", processed)
+
+    def test_reports_idle_when_all_session_summaries_are_already_processed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = {
+                "schema": "session_summary.v1",
+                "session_id": "already-processed-session",
+                "candidate_memories": [],
+            }
+            remote_results = {
+                "results": [
+                    {
+                        "documentId": "learned-memory-1",
+                        "chunks": [
+                            {
+                                "content": json.dumps(
+                                    {
+                                        "schema": "learned_memory.v1",
+                                        "content": "Agents may save session_summary.v1 documents.",
+                                    }
+                                )
+                            }
+                        ],
+                    }
+                ]
+            }
+            mcp = FakeMcp(
+                remote_results=remote_results,
+                document_pages={
+                    1: {
+                        "memories": [
+                            {"id": "learned-memory-1", "title": "agent rule"},
+                            {"id": "summary-processed-1", "title": "session summary"},
+                        ],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 2, "totalPages": 1},
+                    }
+                },
+                documents={
+                    "learned-memory-1": {
+                        "content": json.dumps(
+                            {
+                                "schema": "learned_memory.v1",
+                                "content": "Agents may save session_summary.v1 documents.",
+                            }
+                        )
+                    },
+                    "summary-processed-1": {"content": json.dumps(summary)},
+                },
+            )
+            write_processed_remote_documents(tmp, ["summary-processed-1"])
+            alert_path = Path(tmp) / "alerts" / "2026-07-13.json"
+            alert_path.parent.mkdir(parents=True, exist_ok=True)
+            alert_path.write_text('{"alerts":[{"code":"stale"}]}', encoding="utf-8")
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            with patch("secondbrain_learner.learner._report_date", return_value="2026-07-13"):
+                report = learner.run_once()
+
+            self.assertEqual(report["run_status"], "idle")
+            self.assertEqual(report["input_count"], 0)
+            self.assertEqual(report["discovery"]["recall_candidates"], 1)
+            self.assertEqual(report["discovery"]["session_summaries_found"], 1)
+            self.assertEqual(report["discovery"]["session_summaries_processed"], 1)
+            self.assertEqual(report["discovery"]["session_summaries_pending"], 0)
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 0)
+            self.assertEqual(report["alerts"], [])
+            self.assertFalse(alert_path.exists())
+
+    def test_warns_when_credible_session_summary_cannot_be_parsed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp = FakeMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "malformed-summary-1", "title": "session summary"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={
+                    "malformed-summary-1": {"content": '{"schema":"session_summary.v1"'},
+                },
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["run_status"], "warning")
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 1)
+            self.assertEqual(report["alerts"][0]["code"], "summary_candidates_unparsed")
+
+    def test_document_list_counts_all_pages_after_learning_limit_is_reached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first_summary = {"schema": "session_summary.v1", "session_id": "first"}
+            second_summary = {"schema": "session_summary.v1", "session_id": "second"}
+            mcp = FakeMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "summary-page-1", "title": "session summary"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 2, "totalPages": 2},
+                    },
+                    2: {
+                        "memories": [{"id": "summary-page-2", "title": "session summary"}],
+                        "pagination": {"currentPage": 2, "limit": 25, "totalItems": 2, "totalPages": 2},
+                    },
+                },
+                documents={
+                    "summary-page-1": {"content": json.dumps(first_summary)},
+                    "summary-page-2": {"content": json.dumps(second_summary)},
+                },
+            )
+            learner = MemoryLearner(self.make_config(tmp, dry_run=True, max_summaries=1), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 1)
+            self.assertEqual(report["discovery"]["listed_documents"], 2)
+            self.assertEqual(report["discovery"]["session_summaries_found"], 2)
+            self.assertEqual(report["discovery"]["session_summaries_pending"], 2)
 
     def test_document_list_discovery_runs_when_recall_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -124,6 +124,36 @@ class ReportsTest(unittest.TestCase):
         self.assertIn("Timeline events: 1", md)
         self.assertIn("embedding provider conflict", md)
 
+    def test_renders_run_status_and_discovery_counts(self):
+        report = {
+            "date": "2026-07-13",
+            "run_status": "idle",
+            "window_hours": 24,
+            "input_count": 0,
+            "discovery": {
+                "recall_candidates": 10,
+                "listed_documents": 66,
+                "session_summaries_found": 4,
+                "session_summaries_processed": 4,
+                "session_summaries_pending": 0,
+                "session_summaries_unparsed": 0,
+            },
+            "saved": [],
+            "review": [],
+            "rejected": [],
+            "deduped": [],
+            "warnings": [],
+            "startup_digest": [],
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Run status: idle", md)
+        self.assertIn("Listed documents: 66", md)
+        self.assertIn("Session summaries processed: 4", md)
+        self.assertIn("Session summaries pending: 0", md)
+        self.assertIn("Session summaries unparsed: 0", md)
+
 
 if __name__ == "__main__":
     unittest.main()

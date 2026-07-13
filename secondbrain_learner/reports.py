@@ -24,6 +24,7 @@ def render_markdown_report(report):
         "",
         "## Overview",
         "",
+        f"- Run status: {safe_report.get('run_status', 'unknown')}",
         f"- Window hours: {safe_report.get('window_hours', 24)}",
         f"- Input summaries: {safe_report.get('input_count', 0)}",
         f"- Saved memories: {len(safe_report.get('saved', []))}",
@@ -41,6 +42,20 @@ def render_markdown_report(report):
             lines.append(f"- {item.get('source', 'unknown')}: `{item.get('id', 'unknown')}` session=`{item.get('session_id', 'unknown')}`")
     else:
         lines.append("- None")
+    discovery = safe_report.get("discovery", {})
+    lines.extend(
+        [
+            "",
+            "## Discovery",
+            "",
+            f"- Recall candidates: {discovery.get('recall_candidates', 0)}",
+            f"- Listed documents: {discovery.get('listed_documents', 0)}",
+            f"- Session summaries found: {discovery.get('session_summaries_found', 0)}",
+            f"- Session summaries processed: {discovery.get('session_summaries_processed', 0)}",
+            f"- Session summaries pending: {discovery.get('session_summaries_pending', 0)}",
+            f"- Session summaries unparsed: {discovery.get('session_summaries_unparsed', 0)}",
+        ]
+    )
     stats = safe_report.get("mcp_stats", {})
     llm = safe_report.get("llm", {})
     lines.extend(

@@ -14,6 +14,8 @@ from .sanitize import redact_sensitive, sensitivity_reasons
 
 SIMILARITY_THRESHOLD = 0.9
 DEFAULT_REPORT_TIMEZONE = "Asia/Shanghai"
+SESSION_SUMMARY_SCHEMA = "session_summary.v1"
+_DOCUMENT_GET_ERROR = object()
 
 
 class MemoryLearner:
@@ -26,7 +28,7 @@ class MemoryLearner:
         self._loaded_local_inbox_ids = set()
         self._inputs = []
         self._mcp_stats = {"recall_calls": 0, "document_list_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
-        self._remote_summary_candidate_count = 0
+        self._reset_discovery_state()
 
     def run_once(self):
         self.config.ensure_dirs()
@@ -45,6 +47,7 @@ class MemoryLearner:
                 llm_info["error"] = str(exc)
                 errors.append(str(exc))
         report = self._route_candidates(summaries, candidates, errors, llm_info)
+        self._finalize_discovery(report)
         self._write_outputs(report)
         if not self.config.dry_run and not report["errors"]:
             self._mark_local_inbox_processed()
@@ -56,7 +59,23 @@ class MemoryLearner:
         self._loaded_local_inbox_ids = set()
         self._inputs = []
         self._mcp_stats = {"recall_calls": 0, "document_list_calls": 0, "document_get_calls": 0, "save_calls": 0, "errors": 0}
-        self._remote_summary_candidate_count = 0
+        self._reset_discovery_state()
+
+    def _reset_discovery_state(self):
+        self._discovery = {
+            "recall_candidates": 0,
+            "listed_documents": 0,
+            "session_summaries_found": 0,
+            "session_summaries_processed": 0,
+            "session_summaries_pending": 0,
+            "session_summaries_unparsed": 0,
+        }
+        self._document_list_complete = True
+        self._remote_document_cache = {}
+        self._found_session_document_ids = set()
+        self._processed_session_document_ids = set()
+        self._pending_session_document_ids = set()
+        self._unparsed_session_document_ids = set()
 
     def _load_summaries(self):
         summaries = []
@@ -96,56 +115,63 @@ class MemoryLearner:
             result = {}
         remote = []
         processed_documents = self._processed_remote_document_ids()
-        seen_documents = set()
-        for item in result.get("results", []) if isinstance(result, dict) else []:
-            self._remote_summary_candidate_count += 1
+        results = result.get("results", []) if isinstance(result, dict) else []
+        self._discovery["recall_candidates"] = len(results)
+        for item in results:
             document_id = item.get("documentId") or item.get("id")
-            if document_id:
-                seen_documents.add(document_id)
             if document_id and document_id in processed_documents:
                 continue
+            parsed_summary = None
             for chunk in item.get("chunks", []) or []:
                 content = chunk.get("content", "")
                 parsed = _parse_json_object(content)
-                if parsed and parsed.get("schema") == "session_summary.v1":
-                    remote.append(parsed)
-                    if document_id:
-                        self._loaded_remote_document_ids.add(document_id)
-                        self._inputs.append(_input_record("remote", document_id, parsed))
+                if parsed and parsed.get("schema") == SESSION_SUMMARY_SCHEMA:
+                    parsed_summary = parsed
                     break
-            else:
-                if document_id:
-                    parsed = self._load_remote_summary_document(document_id)
-                    if parsed:
-                        remote.append(parsed)
-                        self._loaded_remote_document_ids.add(document_id)
-                        self._inputs.append(_input_record("remote", document_id, parsed))
-        remote.extend(self._load_remote_summaries_from_document_list(processed_documents, seen_documents))
+            if parsed_summary and document_id:
+                self._record_remote_summary(remote, document_id, parsed_summary)
+                self._found_session_document_ids.add(document_id)
+                self._pending_session_document_ids.add(document_id)
+                continue
+            if document_id:
+                parsed, classification = self._inspect_remote_document(document_id, item)
+                if classification == "session_summary":
+                    self._record_remote_summary(remote, document_id, parsed)
+                    self._found_session_document_ids.add(document_id)
+                    self._pending_session_document_ids.add(document_id)
+        remote.extend(self._load_remote_summaries_from_document_list(processed_documents))
         return remote
 
-    def _load_remote_summaries_from_document_list(self, processed_documents, seen_documents):
+    def _load_remote_summaries_from_document_list(self, processed_documents):
         remote = []
         page = 1
         limit = 25
-        while len(remote) < self.config.max_summaries:
+        listed_document_ids = set()
+        while True:
             try:
                 listing = self._mcp_document_list(limit=limit, page=page)
             except Exception:
+                self._document_list_complete = False
                 return remote
             memories = _document_list_items(listing)
             for item in memories:
                 document_id = item.get("id") or item.get("documentId")
-                if not document_id or document_id in processed_documents or document_id in seen_documents:
+                if not document_id or document_id in listed_document_ids:
                     continue
-                seen_documents.add(document_id)
-                parsed = self._load_remote_summary_document(document_id)
-                if parsed:
-                    remote.append(parsed)
-                    self._loaded_remote_document_ids.add(document_id)
-                    self._inputs.append(_input_record("remote", document_id, parsed))
-                    if len(remote) >= self.config.max_summaries:
-                        break
-            if len(remote) >= self.config.max_summaries or not memories:
+                listed_document_ids.add(document_id)
+                self._discovery["listed_documents"] += 1
+                parsed, classification = self._inspect_remote_document(document_id, item)
+                if classification == "session_summary":
+                    self._found_session_document_ids.add(document_id)
+                    if document_id in processed_documents:
+                        self._processed_session_document_ids.add(document_id)
+                        continue
+                    self._pending_session_document_ids.add(document_id)
+                    if len(remote) < self.config.max_summaries:
+                        self._record_remote_summary(remote, document_id, parsed)
+                elif classification == "unparsed_summary":
+                    self._unparsed_session_document_ids.add(document_id)
+            if not memories:
                 break
             pagination = listing.get("pagination", {}) if isinstance(listing, dict) else {}
             total_pages = int(pagination.get("totalPages") or page)
@@ -154,18 +180,49 @@ class MemoryLearner:
             page += 1
         return remote
 
+    def _record_remote_summary(self, remote, document_id, summary):
+        if document_id in self._loaded_remote_document_ids:
+            return
+        remote.append(summary)
+        self._loaded_remote_document_ids.add(document_id)
+        self._inputs.append(_input_record("remote", document_id, summary))
+
     def _load_remote_summary_document(self, document_id):
+        summary, _ = self._inspect_remote_document(document_id)
+        return summary
+
+    def _inspect_remote_document(self, document_id, listing_item=None):
+        document = self._get_remote_document(document_id)
+        if document is _DOCUMENT_GET_ERROR:
+            if _has_session_summary_evidence(listing_item):
+                return None, "unparsed_summary"
+            return None, "get_error"
+        if not isinstance(document, dict):
+            if _has_session_summary_evidence(listing_item):
+                return None, "unparsed_summary"
+            return None, "unclassified"
+        saw_other_schema = False
+        for key in ("content", "raw", "summary"):
+            parsed = _parse_json_object(document.get(key))
+            if parsed and parsed.get("schema") == SESSION_SUMMARY_SCHEMA:
+                return parsed, "session_summary"
+            if parsed and parsed.get("schema"):
+                saw_other_schema = True
+        if saw_other_schema:
+            return None, "other_schema"
+        if _has_session_summary_evidence(listing_item) or _has_session_summary_evidence(document):
+            return None, "unparsed_summary"
+        return None, "unclassified"
+
+    def _get_remote_document(self, document_id):
+        if document_id in self._remote_document_cache:
+            return self._remote_document_cache[document_id]
         try:
             document = self._mcp_document_get(document_id)
         except Exception:
-            return None
-        if not isinstance(document, dict):
-            return None
-        for key in ("content", "raw", "summary"):
-            parsed = _parse_json_object(document.get(key))
-            if parsed and parsed.get("schema") == "session_summary.v1":
-                return parsed
-        return None
+            document = _DOCUMENT_GET_ERROR
+        self._remote_document_cache[document_id] = document
+        return document
 
     def _processed_remote_document_ids(self):
         path = self.config.data_dir / "state" / "processed_remote_documents.json"
@@ -286,6 +343,21 @@ class MemoryLearner:
             report["state"].update(self.state.apply_saved_memories(report["saved"], inputs=self._inputs))
         return report
 
+    def _finalize_discovery(self, report):
+        self._discovery["session_summaries_found"] = len(self._found_session_document_ids)
+        self._discovery["session_summaries_processed"] = len(self._processed_session_document_ids)
+        self._discovery["session_summaries_pending"] = len(self._pending_session_document_ids)
+        self._discovery["session_summaries_unparsed"] = len(self._unparsed_session_document_ids)
+        report["discovery"] = dict(self._discovery)
+        if report["errors"] or not self._document_list_complete:
+            report["run_status"] = "error"
+        elif report["discovery"]["session_summaries_unparsed"]:
+            report["run_status"] = "warning"
+        elif report["input_count"]:
+            report["run_status"] = "learned"
+        else:
+            report["run_status"] = "idle"
+
     def _similar_existing_memory(self, candidate):
         try:
             result = self._mcp_recall(candidate["content"], scope=candidate["scope"])
@@ -344,11 +416,14 @@ class MemoryLearner:
             json.dumps({"review": report["review"], "rejected": report["rejected"]}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        alert_path = alerts_dir / f"{date}.json"
         if alerts:
-            (alerts_dir / f"{date}.json").write_text(
+            alert_path.write_text(
                 json.dumps({"date": date, "alerts": alerts}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+        else:
+            alert_path.unlink(missing_ok=True)
 
     def _build_alerts(self, report):
         alerts = []
@@ -358,12 +433,13 @@ class MemoryLearner:
             alerts.append({"severity": "warning", "code": "learner_warnings", "message": "; ".join(report["warnings"])})
         if report["mcp_stats"]["errors"]:
             alerts.append({"severity": "warning", "code": "mcp_errors", "message": f"{report['mcp_stats']['errors']} MCP calls failed"})
-        if report["input_count"] == 0 and self._remote_summary_candidate_count > 0:
+        unparsed = report.get("discovery", {}).get("session_summaries_unparsed", 0)
+        if unparsed:
             alerts.append(
                 {
                     "severity": "warning",
                     "code": "summary_candidates_unparsed",
-                    "message": f"{self._remote_summary_candidate_count} remote summary candidates were found but no summaries were loaded",
+                    "message": f"{unparsed} remote session summary documents could not be parsed",
                 }
             )
         return alerts
@@ -442,6 +518,20 @@ def _parse_json_object(value):
         return json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
+
+
+def _has_session_summary_evidence(value):
+    if isinstance(value, dict):
+        if value.get("schema") == SESSION_SUMMARY_SCHEMA:
+            return True
+        return any(
+            _has_session_summary_evidence(value.get(key))
+            for key in ("title", "type", "metadata", "content", "raw", "summary")
+        )
+    if isinstance(value, str):
+        normalized = value.lower().replace("-", " ").replace("_", " ")
+        return SESSION_SUMMARY_SCHEMA in value.lower() or "session summary" in normalized
+    return False
 
 
 def _document_list_items(listing):
