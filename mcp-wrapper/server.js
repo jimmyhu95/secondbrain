@@ -1,4 +1,5 @@
 const http = require('http');
+const fs = require('node:fs');
 
 const PORT = Number(process.env.PORT || 8788);
 const API_URL = (
@@ -15,7 +16,7 @@ const secondbrainTools = [
   { name: 'secondbrain_recall', description: 'Search SecondBrain private memories.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' } }, required: ['query'] } },
   { name: 'secondbrain_save', description: 'Save a private memory to SecondBrain.', inputSchema: { type: 'object', properties: { content: { type: 'string' }, scope: { type: 'string' } }, required: ['content'] } },
   { name: 'secondbrain_forget', description: 'Delete or invalidate a SecondBrain memory.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, content_or_id: { type: 'string' }, scope: { type: 'string' } } } },
-  { name: 'secondbrain_profile', description: 'Get SecondBrain wrapper profile and capabilities.', inputSchema: { type: 'object', properties: { scope: { type: 'string' } } } },
+  { name: 'secondbrain_profile', description: 'Get the compiled SecondBrain user profile and wrapper capabilities.', inputSchema: { type: 'object', properties: { scope: { type: 'string' } } } },
   { name: 'secondbrain_document_search', description: 'Search uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, containerTag: { type: 'string' } }, required: ['query'] } },
   { name: 'secondbrain_document_list', description: 'List uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { limit: { type: 'number' }, page: { type: 'number' }, type: { type: 'string' }, status: { type: 'string' } } } },
   { name: 'secondbrain_document_get', description: 'Get SecondBrain document metadata/details.', inputSchema: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] } },
@@ -144,6 +145,7 @@ function cloneAndCleanCollection(result) {
 }
 
 function localProfile() {
+  const compiled = readCompiledProfile();
   return {
     service: 'secondbrain-mcp',
     upstream: {
@@ -161,7 +163,33 @@ function localProfile() {
       full_export: true,
       profile: 'local',
     },
+    profile: compiled.profile,
+    profile_status: compiled.status,
   };
+}
+
+function readCompiledProfile() {
+  const profilePath = process.env.SECONDBRAIN_PROFILE_PATH || '/data/secondbrain-state/user_profile.json';
+  try {
+    const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
+    if (!profile || typeof profile !== 'object' || profile.schema !== 'user_profile.v1') {
+      return {
+        profile: null,
+        status: { available: false, reason: 'invalid_schema' },
+      };
+    }
+    return {
+      profile,
+      status: {
+        available: true,
+        schema: profile.schema,
+        generated_at: profile.generated_at || null,
+      },
+    };
+  } catch (error) {
+    const reason = error && error.code === 'ENOENT' ? 'not_found' : 'invalid_json';
+    return { profile: null, status: { available: false, reason } };
+  }
 }
 
 function filterScopedSearchResults(searchResult, scope) {

@@ -1,5 +1,6 @@
 ﻿import argparse
 import json
+from dataclasses import replace
 
 from .config import LearnerConfig
 from .eval import evaluate_recall, report_to_json as recall_eval_to_json
@@ -22,20 +23,7 @@ def main(argv=None):
     if args.command == "run-once":
         config = LearnerConfig.from_env()
         if args.dry_run:
-            config = LearnerConfig(
-                mcp_url=config.mcp_url,
-                mcp_bearer_token=config.mcp_bearer_token,
-                openai_base_url=config.openai_base_url,
-                openai_api_key=config.openai_api_key,
-                openai_model=config.openai_model,
-                data_dir=config.data_dir,
-                window_hours=config.window_hours,
-                max_summaries=config.max_summaries,
-                auto_save_confidence=config.auto_save_confidence,
-                review_confidence=config.review_confidence,
-                dry_run=True,
-                delete_enabled=config.delete_enabled,
-            )
+            config = replace(config, dry_run=True)
         report = MemoryLearner(config).run_once()
         print(json.dumps({"date": report["date"], "saved": len(report["saved"]), "review": len(report["review"]), "rejected": len(report["rejected"]), "dry_run": report["dry_run"]}, ensure_ascii=False))
         return 0

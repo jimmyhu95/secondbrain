@@ -59,6 +59,9 @@ Important files:
 - `processed_remote_documents.json`: remote session-summary document IDs that have already been learned.
 - `memory_blocks.json`: stable memory blocks such as `global:user-preferences`, `global:agent-rules`, and `project:secondbrain`, including versions and sources.
 - `preference_timeline.json`: append-only preference history with source sessions.
+- `user_profile.json`: compiled `user_profile.v1` snapshot exposed by the local `secondbrain_profile` MCP tool; it contains only derived active entries and provenance.
+
+Every run also performs four fixed recall health checks and writes the result into the daily report. A partial result creates an alert. Remote documents are scanned incrementally and receive a full audit every 7 days (`LEARNER_FULL_AUDIT_DAYS=7` by default).
 
 High-confidence memory candidates are checked against this state before saving. If a candidate conflicts with an existing embedding-provider decision, it goes to the review queue instead of being auto-saved.
 

@@ -19,12 +19,14 @@ def report_to_json(report):
 
 def render_markdown_report(report):
     safe_report = _safe(report)
+    recall_eval = safe_report.get("recall_eval", {})
     lines = [
         f"# Daily Learning Report - {safe_report.get('date', 'unknown')}",
         "",
         "## Overview",
         "",
         f"- Run status: {safe_report.get('run_status', 'unknown')}",
+        f"- Recall evaluation: {recall_eval.get('passed', 0)}/{recall_eval.get('total', 0)}",
         f"- Window hours: {safe_report.get('window_hours', 24)}",
         f"- Input summaries: {safe_report.get('input_count', 0)}",
         f"- Saved memories: {len(safe_report.get('saved', []))}",
@@ -50,6 +52,9 @@ def render_markdown_report(report):
             "",
             f"- Recall candidates: {discovery.get('recall_candidates', 0)}",
             f"- Listed documents: {discovery.get('listed_documents', 0)}",
+            f"- Scan mode: {discovery.get('scan_mode', 'unknown')}",
+            f"- Unchanged document gets skipped: {discovery.get('document_gets_skipped_unchanged', 0)}",
+            f"- Pending document gets deferred by budget: {discovery.get('document_gets_deferred_budget', 0)}",
             f"- Session summaries found: {discovery.get('session_summaries_found', 0)}",
             f"- Session summaries processed: {discovery.get('session_summaries_processed', 0)}",
             f"- Session summaries pending: {discovery.get('session_summaries_pending', 0)}",
@@ -87,6 +92,18 @@ def render_markdown_report(report):
     if conflicts:
         for item in conflicts:
             lines.append(f"- Conflict `{item.get('scope', 'unknown')}`: {item.get('reason', 'conflict')} - {item.get('content', '')}")
+    lines.append("")
+    profile = safe_report.get("profile", {})
+    lines.extend(["## Compiled User Profile", ""])
+    lines.append(f"- Compiled: {profile.get('compiled', False)}")
+    if profile.get("compiled"):
+        lines.append(f"- User facts: {profile.get('user_fact_count', 0)}")
+        lines.append(f"- Preferences: {profile.get('preference_count', 0)}")
+        lines.append(f"- Agent rules: {profile.get('agent_rule_count', 0)}")
+        lines.append(f"- Projects: {profile.get('project_count', 0)}")
+        lines.append(f"- Recent changes: {profile.get('recent_change_count', 0)}")
+    elif profile.get("reason"):
+        lines.append(f"- Reason: {profile.get('reason')}")
     lines.append("")
     lines.extend(
         [

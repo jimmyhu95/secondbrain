@@ -22,6 +22,9 @@ class FakeMcp:
 
     def recall(self, query, scope=None):
         self.recall_calls.append({"query": query, "scope": scope})
+        eval_result = fake_recall_eval_result(query)
+        if eval_result is not None:
+            return eval_result
         return self.remote_results
 
     def save(self, content, scope):
@@ -84,6 +87,9 @@ class FailingLlm:
 class ExistingMemoryMcp(FakeMcp):
     def recall(self, query, scope=None):
         self.recall_calls.append({"query": query, "scope": scope})
+        eval_result = fake_recall_eval_result(query)
+        if eval_result is not None:
+            return eval_result
         if scope == "global:agent-rules" and "verify server state" in query:
             return {
                 "results": [
@@ -106,6 +112,24 @@ class ExistingMemoryMcp(FakeMcp):
         return {"results": []}
 
 
+def fake_recall_eval_result(query):
+    expected_by_query = {
+        "SecondBrain MCP 地址是什么？": "SecondBrain MCP address is https://mcp.megacube.top/.",
+        "Conversations are not uploaded automatically user-approved distilled summaries explicitly asks": (
+            "Conversations are not uploaded automatically; user-approved summaries require user approval and never include raw transcripts."
+        ),
+        "SecondBrain 部署在哪里？": (
+            "SecondBrain is deployed under /opt/secondbrain and runs secondbrain-learner.timer at 03:30."
+        ),
+        "User prefers containerized private deployments local BGE embedding sidecars proactive engineering audits verified server-state claims Chinese manuals no secret exposure": (
+            "User prefers containerized deployments, local BGE, proactive audits, verified server-state claims, Chinese manuals, and no secret exposure."
+        ),
+    }
+    if query not in expected_by_query:
+        return None
+    return {"results": [{"chunks": [{"content": expected_by_query[query]}]}]}
+
+
 def write_processed_remote_documents(data_dir, document_ids):
     state_dir = Path(data_dir) / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -116,7 +140,7 @@ def write_processed_remote_documents(data_dir, document_ids):
 
 
 class MemoryLearnerTest(unittest.TestCase):
-    def make_config(self, data_dir, dry_run=False, max_summaries=10):
+    def make_config(self, data_dir, dry_run=False, max_summaries=10, full_audit_days=7):
         return LearnerConfig(
             mcp_url="https://mcp.example/",
             mcp_bearer_token="token",
@@ -130,6 +154,7 @@ class MemoryLearnerTest(unittest.TestCase):
             review_confidence=0.6,
             dry_run=dry_run,
             delete_enabled=False,
+            full_audit_days=full_audit_days,
         )
 
     def test_saves_safe_candidates_and_writes_reports(self):
@@ -485,6 +510,192 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(report["discovery"]["session_summaries_found"], 2)
             self.assertEqual(report["discovery"]["session_summaries_pending"], 2)
 
+    def test_remote_recall_does_not_mark_summaries_beyond_learning_limit_processed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summaries = []
+            for index in (1, 2):
+                summary = {
+                    "schema": "session_summary.v1",
+                    "session_id": f"limited-{index}",
+                    "candidate_memories": [
+                        {
+                            "type": "rule",
+                            "scope": "global:agent-rules",
+                            "content": f"Learning window rule {index}.",
+                            "confidence": 0.95,
+                        }
+                    ],
+                }
+                summaries.append(
+                    {
+                        "documentId": f"summary-{index}",
+                        "chunks": [{"content": json.dumps(summary)}],
+                    }
+                )
+            first_mcp = FakeMcp(remote_results={"results": summaries})
+
+            first_report = MemoryLearner(
+                self.make_config(tmp, max_summaries=1), mcp=first_mcp, llm=EmptyLlm()
+            ).run_once()
+
+            processed_path = Path(tmp) / "state" / "processed_remote_documents.json"
+            processed = json.loads(processed_path.read_text(encoding="utf-8"))
+            self.assertEqual(first_report["input_count"], 1)
+            self.assertEqual(processed, ["summary-1"])
+
+            second_mcp = FakeMcp(remote_results={"results": summaries})
+            second_report = MemoryLearner(
+                self.make_config(tmp, max_summaries=1), mcp=second_mcp, llm=EmptyLlm()
+            ).run_once()
+
+            self.assertEqual(second_report["input_count"], 1)
+            processed = json.loads(processed_path.read_text(encoding="utf-8"))
+            self.assertEqual(processed, ["summary-1", "summary-2"])
+
+    def test_local_inbox_does_not_mark_files_beyond_learning_limit_processed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp) / "inbox"
+            inbox.mkdir(parents=True)
+            for index in (1, 2):
+                (inbox / f"summary-{index}.json").write_text(
+                    json.dumps({"schema": "session_summary.v1", "session_id": f"local-{index}"}),
+                    encoding="utf-8",
+                )
+
+            first_report = MemoryLearner(
+                self.make_config(tmp, max_summaries=1), mcp=FakeMcp(), llm=EmptyLlm()
+            ).run_once()
+
+            processed_path = Path(tmp) / "state" / "processed_local_inbox.json"
+            processed = json.loads(processed_path.read_text(encoding="utf-8"))
+            self.assertEqual(first_report["input_count"], 1)
+            self.assertEqual(len(processed), 1)
+
+            second_report = MemoryLearner(
+                self.make_config(tmp, max_summaries=1), mcp=FakeMcp(), llm=EmptyLlm()
+            ).run_once()
+
+            self.assertEqual(second_report["input_count"], 1)
+            processed = json.loads(processed_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(processed), 2)
+
+    def test_incremental_scan_skips_unchanged_remote_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pages = {
+                1: {
+                    "memories": [
+                        {"id": "doc-a", "updatedAt": "2026-07-17T01:00:00Z"},
+                        {"id": "doc-b", "updatedAt": "2026-07-17T02:00:00Z"},
+                    ],
+                    "pagination": {"currentPage": 1, "limit": 25, "totalItems": 2, "totalPages": 1},
+                }
+            }
+            documents = {
+                "doc-a": {"content": json.dumps({"schema": "learned_memory.v1", "content": "A"})},
+                "doc-b": {"content": json.dumps({"schema": "learned_memory.v1", "content": "B"})},
+            }
+            first_mcp = FakeMcp(document_pages=pages, documents=documents)
+            first = MemoryLearner(self.make_config(tmp), mcp=first_mcp, llm=EmptyLlm())
+
+            first_report = first.run_once()
+
+            second_mcp = FakeMcp(document_pages=pages, documents=documents)
+            second = MemoryLearner(self.make_config(tmp), mcp=second_mcp, llm=EmptyLlm())
+            second_report = second.run_once()
+
+            self.assertEqual(first_report["discovery"]["scan_mode"], "full")
+            self.assertEqual(len(first_mcp.document_get_calls), 2)
+            self.assertEqual(second_report["discovery"]["scan_mode"], "incremental")
+            self.assertEqual(second_report["discovery"]["document_gets_skipped_unchanged"], 2)
+            self.assertEqual(second_mcp.document_get_calls, [])
+
+    def test_incremental_scan_refetches_changed_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first_pages = {
+                1: {
+                    "memories": [{"id": "doc-a", "updatedAt": "2026-07-17T01:00:00Z"}],
+                    "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                }
+            }
+            second_pages = {
+                1: {
+                    "memories": [{"id": "doc-a", "updatedAt": "2026-07-17T03:00:00Z"}],
+                    "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                }
+            }
+            documents = {"doc-a": {"content": json.dumps({"schema": "learned_memory.v1", "content": "A"})}}
+            MemoryLearner(self.make_config(tmp), mcp=FakeMcp(document_pages=first_pages, documents=documents), llm=EmptyLlm()).run_once()
+            changed_mcp = FakeMcp(document_pages=second_pages, documents=documents)
+
+            report = MemoryLearner(self.make_config(tmp), mcp=changed_mcp, llm=EmptyLlm()).run_once()
+
+            self.assertEqual(report["discovery"]["scan_mode"], "incremental")
+            self.assertEqual(changed_mcp.document_get_calls, ["doc-a"])
+            self.assertEqual(report["discovery"]["document_gets_skipped_unchanged"], 0)
+
+    def test_incremental_scan_runs_periodic_full_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pages = {
+                1: {
+                    "memories": [{"id": "doc-a", "updatedAt": "2026-07-17T01:00:00Z"}],
+                    "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                }
+            }
+            documents = {"doc-a": {"content": json.dumps({"schema": "learned_memory.v1", "content": "A"})}}
+            MemoryLearner(self.make_config(tmp), mcp=FakeMcp(document_pages=pages, documents=documents), llm=EmptyLlm()).run_once()
+            scan_path = Path(tmp) / "state" / "remote_document_scan.json"
+            scan_state = json.loads(scan_path.read_text(encoding="utf-8"))
+            scan_state["last_full_audit_date"] = "2026-07-01"
+            scan_path.write_text(json.dumps(scan_state), encoding="utf-8")
+            audit_mcp = FakeMcp(document_pages=pages, documents=documents)
+
+            with patch("secondbrain_learner.learner._report_date", return_value="2026-07-17"):
+                report = MemoryLearner(
+                    self.make_config(tmp, full_audit_days=7), mcp=audit_mcp, llm=EmptyLlm()
+                ).run_once()
+
+            self.assertEqual(report["discovery"]["scan_mode"], "full")
+            self.assertEqual(audit_mcp.document_get_calls, ["doc-a"])
+
+    def test_incremental_scan_defers_cached_pending_summaries_beyond_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pages = {
+                1: {
+                    "memories": [
+                        {"id": "summary-1", "updatedAt": "2026-07-17T01:00:00Z"},
+                        {"id": "summary-2", "updatedAt": "2026-07-17T02:00:00Z"},
+                        {"id": "summary-3", "updatedAt": "2026-07-17T03:00:00Z"},
+                    ],
+                    "pagination": {"currentPage": 1, "limit": 25, "totalItems": 3, "totalPages": 1},
+                }
+            }
+            documents = {
+                f"summary-{index}": {
+                    "content": json.dumps(
+                        {
+                            "schema": "session_summary.v1",
+                            "session_id": f"budget-{index}",
+                            "candidate_memories": [],
+                        }
+                    )
+                }
+                for index in (1, 2, 3)
+            }
+            MemoryLearner(
+                self.make_config(tmp, max_summaries=1),
+                mcp=FakeMcp(document_pages=pages, documents=documents),
+                llm=EmptyLlm(),
+            ).run_once()
+            incremental_mcp = FakeMcp(document_pages=pages, documents=documents)
+
+            report = MemoryLearner(
+                self.make_config(tmp, max_summaries=1), mcp=incremental_mcp, llm=EmptyLlm()
+            ).run_once()
+
+            self.assertEqual(report["discovery"]["scan_mode"], "incremental")
+            self.assertEqual(incremental_mcp.document_get_calls, ["summary-2"])
+            self.assertEqual(report["discovery"]["document_gets_deferred_budget"], 1)
+
     def test_document_list_discovery_runs_when_recall_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             summary = {
@@ -617,6 +828,33 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertTrue(report["llm"]["called"])
             self.assertEqual(report["llm"]["input_count"], 1)
             self.assertEqual(report["llm"]["candidate_count"], 3)
+
+    def test_daily_report_includes_passing_recall_evaluation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            learner = MemoryLearner(self.make_config(tmp), mcp=FakeMcp(), llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["recall_eval"]["passed"], 4)
+            self.assertEqual(report["recall_eval"]["total"], 4)
+            self.assertEqual(report["run_status"], "idle")
+            self.assertNotIn("recall_eval_failed", [item["code"] for item in report["alerts"]])
+
+    def test_daily_report_alerts_when_recall_evaluation_fails(self):
+        class EvalFailingMcp(FakeMcp):
+            def recall(self, query, scope=None):
+                self.recall_calls.append({"query": query, "scope": scope})
+                return {"results": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            learner = MemoryLearner(self.make_config(tmp), mcp=EvalFailingMcp(), llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["recall_eval"]["passed"], 0)
+            self.assertEqual(report["recall_eval"]["total"], 4)
+            self.assertEqual(report["run_status"], "warning")
+            self.assertIn("recall_eval_failed", [item["code"] for item in report["alerts"]])
 
     def test_llm_failure_writes_error_report_without_crashing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -801,6 +1039,29 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(blocks["blocks"]["global:user-preferences"]["version"], 1)
             timeline = json.loads((Path(tmp) / "state" / "preference_timeline.json").read_text(encoding="utf-8"))
             self.assertEqual(timeline["events"][0]["source_session_id"], "state-session")
+
+    def test_idle_formal_run_refreshes_compiled_user_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            LearningState(Path(tmp)).apply_saved_memories(
+                [
+                    {
+                        "type": "rule",
+                        "scope": "global:agent-rules",
+                        "content": "Agent must verify live state before claiming success.",
+                        "confidence": 0.97,
+                    }
+                ],
+                inputs=[{"source": "remote", "id": "existing-summary"}],
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=FakeMcp(), llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["run_status"], "idle")
+            self.assertTrue(report["profile"]["compiled"])
+            self.assertEqual(report["profile"]["agent_rule_count"], 1)
+            profile = json.loads((Path(tmp) / "state" / "user_profile.json").read_text(encoding="utf-8"))
+            self.assertEqual(profile["agent_rules"][0]["content"], "Agent must verify live state before claiming success.")
 
     def test_routes_memory_conflicts_to_review_without_saving(self):
         with tempfile.TemporaryDirectory() as tmp:

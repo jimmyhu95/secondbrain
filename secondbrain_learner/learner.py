@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .llm import LlmClient
 from .mcp_client import McpClient
 from .memory_state import LearningState
+from .eval import evaluate_recall
 from .reports import render_markdown_report, report_to_json
 from .sanitize import redact_sensitive, sensitivity_reasons
 
@@ -47,12 +48,36 @@ class MemoryLearner:
                 llm_info["error"] = str(exc)
                 errors.append(str(exc))
         report = self._route_candidates(summaries, candidates, errors, llm_info)
+        report["recall_eval"] = self._run_recall_evaluation()
+        self._compile_profile(report)
         self._finalize_discovery(report)
         self._write_outputs(report)
         if not self.config.dry_run and not report["errors"]:
             self._mark_local_inbox_processed()
             self._mark_remote_documents_processed()
+        if not self.config.dry_run and self._document_list_complete:
+            self._write_remote_scan_state()
         return report
+
+    def _compile_profile(self, report):
+        if self.config.dry_run:
+            report["profile"] = {"compiled": False, "reason": "dry_run"}
+            return
+        try:
+            profile = self.state.write_user_profile()
+            report["profile"] = {
+                "compiled": True,
+                "schema": profile.get("schema"),
+                "generated_at": profile.get("generated_at"),
+                "user_fact_count": len(profile.get("user_facts", [])),
+                "preference_count": len(profile.get("preferences", [])),
+                "agent_rule_count": len(profile.get("agent_rules", [])),
+                "project_count": len(profile.get("project_context", {})),
+                "recent_change_count": len(profile.get("recent_changes", [])),
+            }
+        except Exception as exc:
+            report["profile"] = {"compiled": False, "reason": "error"}
+            report["errors"].append(f"user profile compilation failed: {exc}")
 
     def _reset_run_state(self):
         self._loaded_remote_document_ids = set()
@@ -63,6 +88,9 @@ class MemoryLearner:
 
     def _reset_discovery_state(self):
         self._discovery = {
+            "scan_mode": "full",
+            "document_gets_skipped_unchanged": 0,
+            "document_gets_deferred_budget": 0,
             "recall_candidates": 0,
             "listed_documents": 0,
             "session_summaries_found": 0,
@@ -76,18 +104,21 @@ class MemoryLearner:
         self._processed_session_document_ids = set()
         self._pending_session_document_ids = set()
         self._unparsed_session_document_ids = set()
+        self._next_remote_scan_state = None
 
     def _load_summaries(self):
-        summaries = []
-        summaries.extend(self._load_local_inbox())
-        summaries.extend(self._load_remote_summaries())
-        return summaries[: self.config.max_summaries]
+        summaries = self._load_local_inbox(self.config.max_summaries)
+        remaining = max(0, self.config.max_summaries - len(summaries))
+        summaries.extend(self._load_remote_summaries(remaining))
+        return summaries
 
-    def _load_local_inbox(self):
+    def _load_local_inbox(self, summary_limit):
         inbox = self.config.data_dir / "inbox"
         loaded = []
         processed = self._processed_local_inbox_ids()
         for path in sorted(inbox.glob("*.json")):
+            if len(loaded) >= summary_limit:
+                return loaded
             raw = path.read_bytes()
             inbox_id = _local_inbox_id(path, raw)
             if inbox_id in processed:
@@ -99,6 +130,8 @@ class MemoryLearner:
         for path in sorted(inbox.glob("*.jsonl")):
             for index, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
                 if line.strip():
+                    if len(loaded) >= summary_limit:
+                        return loaded
                     inbox_id = _local_inbox_id(path, line.encode("utf-8"), index)
                     if inbox_id in processed:
                         continue
@@ -108,7 +141,7 @@ class MemoryLearner:
                     self._inputs.append(_input_record("local", f"{path.name}:{index}", summary))
         return loaded
 
-    def _load_remote_summaries(self):
+    def _load_remote_summaries(self, summary_limit):
         try:
             result = self._mcp_recall("session_summary.v1 user-approved session summary", scope=None)
         except Exception:
@@ -122,34 +155,48 @@ class MemoryLearner:
             if document_id and document_id in processed_documents:
                 continue
             parsed_summary = None
+            saw_other_schema = False
             for chunk in item.get("chunks", []) or []:
                 content = chunk.get("content", "")
                 parsed = _parse_json_object(content)
                 if parsed and parsed.get("schema") == SESSION_SUMMARY_SCHEMA:
                     parsed_summary = parsed
                     break
+                if parsed and parsed.get("schema"):
+                    saw_other_schema = True
             if parsed_summary and document_id:
-                self._record_remote_summary(remote, document_id, parsed_summary)
                 self._found_session_document_ids.add(document_id)
                 self._pending_session_document_ids.add(document_id)
+                if len(remote) < summary_limit:
+                    self._record_remote_summary(remote, document_id, parsed_summary)
+                continue
+            if saw_other_schema:
                 continue
             if document_id:
                 parsed, classification = self._inspect_remote_document(document_id, item)
                 if classification == "session_summary":
-                    self._record_remote_summary(remote, document_id, parsed)
                     self._found_session_document_ids.add(document_id)
                     self._pending_session_document_ids.add(document_id)
-        remote.extend(self._load_remote_summaries_from_document_list(processed_documents))
+                    if len(remote) < summary_limit:
+                        self._record_remote_summary(remote, document_id, parsed)
+        remaining = max(0, summary_limit - len(remote))
+        remote.extend(self._load_remote_summaries_from_document_list(processed_documents, remaining))
         return remote
 
-    def _load_remote_summaries_from_document_list(self, processed_documents):
+    def _load_remote_summaries_from_document_list(self, processed_documents, summary_limit):
         remote = []
         page = 1
-        limit = 25
+        page_size = 25
         listed_document_ids = set()
+        scan_state = self._read_remote_scan_state()
+        cached_documents = scan_state.get("documents", {})
+        today = _report_date(self.config)
+        full_audit = self._full_audit_due(scan_state, today)
+        self._discovery["scan_mode"] = "full" if full_audit else "incremental"
+        next_documents = {}
         while True:
             try:
-                listing = self._mcp_document_list(limit=limit, page=page)
+                listing = self._mcp_document_list(limit=page_size, page=page)
             except Exception:
                 self._document_list_complete = False
                 return remote
@@ -160,14 +207,39 @@ class MemoryLearner:
                     continue
                 listed_document_ids.add(document_id)
                 self._discovery["listed_documents"] += 1
-                parsed, classification = self._inspect_remote_document(document_id, item)
+                fingerprint = _document_fingerprint(item)
+                cached = cached_documents.get(document_id, {}) if isinstance(cached_documents, dict) else {}
+                cached_classification = cached.get("classification") if isinstance(cached, dict) else None
+                cache_usable = (
+                    not full_audit
+                    and isinstance(cached, dict)
+                    and cached.get("fingerprint") == fingerprint
+                    and cached_classification in {"session_summary", "other_schema", "unparsed_summary", "unclassified"}
+                )
+                parsed = None
+                pending_cached_summary = (
+                    cached_classification == "session_summary" and document_id not in processed_documents
+                )
+                budget_available = len(remote) < summary_limit
+                if cache_usable and (not pending_cached_summary or not budget_available):
+                    classification = cached_classification
+                    self._discovery["document_gets_skipped_unchanged"] += 1
+                    if pending_cached_summary and not budget_available:
+                        self._discovery["document_gets_deferred_budget"] += 1
+                else:
+                    parsed, classification = self._inspect_remote_document(document_id, item)
+                if classification != "get_error":
+                    next_documents[document_id] = {
+                        "fingerprint": fingerprint,
+                        "classification": classification,
+                    }
                 if classification == "session_summary":
                     self._found_session_document_ids.add(document_id)
                     if document_id in processed_documents:
                         self._processed_session_document_ids.add(document_id)
                         continue
                     self._pending_session_document_ids.add(document_id)
-                    if len(remote) < self.config.max_summaries:
+                    if parsed is not None and len(remote) < summary_limit:
                         self._record_remote_summary(remote, document_id, parsed)
                 elif classification == "unparsed_summary":
                     self._unparsed_session_document_ids.add(document_id)
@@ -178,6 +250,12 @@ class MemoryLearner:
             if page >= total_pages:
                 break
             page += 1
+        self._next_remote_scan_state = {
+            "version": 1,
+            "last_scan_date": today,
+            "last_full_audit_date": today if full_audit else scan_state.get("last_full_audit_date"),
+            "documents": next_documents,
+        }
         return remote
 
     def _record_remote_summary(self, remote, document_id, summary):
@@ -223,6 +301,34 @@ class MemoryLearner:
             document = _DOCUMENT_GET_ERROR
         self._remote_document_cache[document_id] = document
         return document
+
+    def _read_remote_scan_state(self):
+        path = self.config.data_dir / "state" / "remote_document_scan.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {"version": 1, "documents": {}}
+        return data if isinstance(data, dict) else {"version": 1, "documents": {}}
+
+    def _full_audit_due(self, scan_state, today):
+        last_full = scan_state.get("last_full_audit_date")
+        if not last_full:
+            return True
+        try:
+            elapsed = datetime.fromisoformat(today).date() - datetime.fromisoformat(str(last_full)).date()
+        except ValueError:
+            return True
+        return elapsed.days >= max(1, self.config.full_audit_days)
+
+    def _write_remote_scan_state(self):
+        if not self._next_remote_scan_state:
+            return
+        path = self.config.data_dir / "state" / "remote_document_scan.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(self._next_remote_scan_state, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
 
     def _processed_remote_document_ids(self):
         path = self.config.data_dir / "state" / "processed_remote_documents.json"
@@ -313,7 +419,15 @@ class MemoryLearner:
                 report["review"].append({"reason": "needs review", **normalized})
                 routed.append(normalized)
                 continue
-            conflict = self.state.conflict_reason(normalized)
+            try:
+                conflict = self.state.conflict_reason(normalized)
+            except Exception as exc:
+                message = f"memory state unavailable: {exc}"
+                if message not in report["errors"]:
+                    report["errors"].append(message)
+                report["review"].append({"reason": message, **normalized})
+                routed.append(normalized)
+                continue
             if conflict:
                 conflict_item = {"reason": f"memory conflict: {conflict}", **normalized}
                 report["review"].append(conflict_item)
@@ -340,7 +454,10 @@ class MemoryLearner:
             if normalized["scope"] in {"global:user-preferences", "global:agent-rules", "global:learning-digest"}:
                 report["startup_digest"].append(content)
         if report["saved"] and not self.config.dry_run:
-            report["state"].update(self.state.apply_saved_memories(report["saved"], inputs=self._inputs))
+            try:
+                report["state"].update(self.state.apply_saved_memories(report["saved"], inputs=self._inputs))
+            except Exception as exc:
+                report["errors"].append(f"memory state update failed: {exc}")
         return report
 
     def _finalize_discovery(self, report):
@@ -349,14 +466,22 @@ class MemoryLearner:
         self._discovery["session_summaries_pending"] = len(self._pending_session_document_ids)
         self._discovery["session_summaries_unparsed"] = len(self._unparsed_session_document_ids)
         report["discovery"] = dict(self._discovery)
+        recall_eval = report.get("recall_eval", {})
+        recall_degraded = recall_eval.get("error") or recall_eval.get("passed", 0) < recall_eval.get("total", 0)
         if report["errors"] or not self._document_list_complete:
             report["run_status"] = "error"
-        elif report["discovery"]["session_summaries_unparsed"]:
+        elif report["discovery"]["session_summaries_unparsed"] or recall_degraded:
             report["run_status"] = "warning"
         elif report["input_count"]:
             report["run_status"] = "learned"
         else:
             report["run_status"] = "idle"
+
+    def _run_recall_evaluation(self):
+        try:
+            return evaluate_recall(_TrackedRecallClient(self._mcp_recall))
+        except Exception as exc:
+            return {"total": 0, "passed": 0, "cases": [], "error": str(exc)}
 
     def _similar_existing_memory(self, candidate):
         try:
@@ -442,7 +567,32 @@ class MemoryLearner:
                     "message": f"{unparsed} remote session summary documents could not be parsed",
                 }
             )
+        recall_eval = report.get("recall_eval", {})
+        if recall_eval.get("error"):
+            alerts.append(
+                {
+                    "severity": "warning",
+                    "code": "recall_eval_failed",
+                    "message": f"recall evaluation error: {recall_eval['error']}",
+                }
+            )
+        elif recall_eval.get("passed", 0) < recall_eval.get("total", 0):
+            alerts.append(
+                {
+                    "severity": "warning",
+                    "code": "recall_eval_failed",
+                    "message": f"recall evaluation passed {recall_eval.get('passed', 0)}/{recall_eval.get('total', 0)} cases",
+                }
+            )
         return alerts
+
+
+class _TrackedRecallClient:
+    def __init__(self, recall):
+        self._recall = recall
+
+    def recall(self, query, scope=None):
+        return self._recall(query, scope=scope)
 
 
 def _normalize_candidate(candidate):
@@ -458,6 +608,18 @@ def _local_inbox_id(path, raw, line_number=None):
     digest = hashlib.sha256(raw).hexdigest()
     suffix = f":{line_number}" if line_number is not None else ""
     return f"{path.name}{suffix}:{digest}"
+
+
+def _document_fingerprint(item):
+    payload = {
+        "id": item.get("id") or item.get("documentId"),
+        "updated_at": item.get("updatedAt") or item.get("updated_at"),
+        "created_at": item.get("createdAt") or item.get("created_at"),
+        "status": item.get("status"),
+        "title": item.get("title"),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _input_record(source, identifier, summary):

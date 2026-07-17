@@ -54,6 +54,11 @@ Operational audit files are written on every run:
 - `state/processed_local_inbox.json` and `state/processed_remote_documents.json` prevent reprocessing approved summaries that have already been learned.
 - `state/memory_blocks.json` tracks versioned user, agent, and project memory blocks with source summaries.
 - `state/preference_timeline.json` keeps append-only preference history.
+- `state/user_profile.json` is a derived `user_profile.v1` snapshot containing deduplicated user facts, preferences, agent rules, project context, and recent preference changes. It contains no raw conversations and is mounted read-only into the MCP wrapper.
+
+The learner also performs a lightweight recall evaluation on every run. A failed case creates a `recall_eval_failed` alert and changes the run status to `warning`. Remote document discovery is incremental between periodic full audits (`LEARNER_FULL_AUDIT_DAYS`, default 7), so unchanged documents are not fetched repeatedly.
+
+For production, start from `deploy/docker-compose.override.yml.example` so the MCP wrapper receives the learner state directory read-only and can serve `user_profile.v1` without calling the upstream API.
 
 ## Configuration
 

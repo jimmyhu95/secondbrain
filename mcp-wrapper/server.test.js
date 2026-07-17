@@ -156,6 +156,59 @@ test('secondbrain_profile returns local wrapper capabilities without upstream pr
   assert.equal(result.upstream.document_list, '/v3/documents/list');
 });
 
+test('secondbrain_profile returns the compiled user profile when mounted', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'secondbrain-profile-'));
+  const profilePath = path.join(directory, 'user_profile.json');
+  fs.writeFileSync(
+    profilePath,
+    JSON.stringify({
+      schema: 'user_profile.v1',
+      generated_at: '2026-07-17T00:00:00',
+      preferences: [{ content: 'User prefers Chinese explanations.' }],
+      agent_rules: [],
+      project_context: {},
+      recent_changes: [],
+    }),
+  );
+  const previous = process.env.SECONDBRAIN_PROFILE_PATH;
+  process.env.SECONDBRAIN_PROFILE_PATH = profilePath;
+  try {
+    const callTool = createCallTool(async () => {
+      throw new Error('profile should be local');
+    });
+
+    const result = await callTool('secondbrain_profile');
+
+    assert.equal(result.profile.schema, 'user_profile.v1');
+    assert.equal(result.profile.preferences[0].content, 'User prefers Chinese explanations.');
+  } finally {
+    if (previous === undefined) delete process.env.SECONDBRAIN_PROFILE_PATH;
+    else process.env.SECONDBRAIN_PROFILE_PATH = previous;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('secondbrain_profile reports a missing compiled profile without failing', async () => {
+  const previous = process.env.SECONDBRAIN_PROFILE_PATH;
+  process.env.SECONDBRAIN_PROFILE_PATH = '/definitely/missing/secondbrain-user-profile.json';
+  try {
+    const callTool = createCallTool(async () => {
+      throw new Error('profile should be local');
+    });
+
+    const result = await callTool('secondbrain_profile');
+
+    assert.equal(result.profile, null);
+    assert.deepEqual(result.profile_status, { available: false, reason: 'not_found' });
+  } finally {
+    if (previous === undefined) delete process.env.SECONDBRAIN_PROFILE_PATH;
+    else process.env.SECONDBRAIN_PROFILE_PATH = previous;
+  }
+});
+
 test('legacy save remains callable as a hidden compatibility alias', async () => {
   const calls = [];
   const callTool = createCallTool(async (path, options) => {

@@ -131,6 +131,8 @@ class ReportsTest(unittest.TestCase):
             "window_hours": 24,
             "input_count": 0,
             "discovery": {
+                "scan_mode": "incremental",
+                "document_gets_skipped_unchanged": 62,
                 "recall_candidates": 10,
                 "listed_documents": 66,
                 "session_summaries_found": 4,
@@ -150,9 +152,55 @@ class ReportsTest(unittest.TestCase):
 
         self.assertIn("Run status: idle", md)
         self.assertIn("Listed documents: 66", md)
+        self.assertIn("Scan mode: incremental", md)
+        self.assertIn("Unchanged document gets skipped: 62", md)
         self.assertIn("Session summaries processed: 4", md)
         self.assertIn("Session summaries pending: 0", md)
         self.assertIn("Session summaries unparsed: 0", md)
+
+    def test_renders_daily_recall_evaluation(self):
+        report = {
+            "date": "2026-07-17",
+            "run_status": "warning",
+            "recall_eval": {"passed": 3, "total": 4, "cases": []},
+            "saved": [],
+            "review": [],
+            "rejected": [],
+            "deduped": [],
+            "warnings": [],
+            "startup_digest": [],
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Recall evaluation: 3/4", md)
+
+    def test_renders_compiled_profile_counts(self):
+        report = {
+            "date": "2026-07-17",
+            "run_status": "idle",
+            "profile": {
+                "compiled": True,
+                "user_fact_count": 1,
+                "preference_count": 3,
+                "agent_rule_count": 4,
+                "project_count": 2,
+                "recent_change_count": 5,
+            },
+            "saved": [],
+            "review": [],
+            "rejected": [],
+            "deduped": [],
+            "warnings": [],
+            "startup_digest": [],
+        }
+
+        md = render_markdown_report(report)
+
+        self.assertIn("Compiled User Profile", md)
+        self.assertIn("User facts: 1", md)
+        self.assertIn("Preferences: 3", md)
+        self.assertIn("Agent rules: 4", md)
 
 
 if __name__ == "__main__":

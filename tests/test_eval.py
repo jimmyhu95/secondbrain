@@ -104,6 +104,22 @@ class RecallEvalTest(unittest.TestCase):
         self.assertIn("not uploaded automatically", cases["auto_upload"]["query"])
         self.assertIn("containerized private deployments", cases["user_preferences"]["query"])
 
+    def test_default_cases_reject_generic_keyword_only_results(self):
+        mcp = FakeRecallMcp(
+            {
+                "global:learning-digest": {"results": [{"chunks": [{"content": "An MCP service exists."}]}]},
+                "global:agent-rules": {
+                    "results": [{"chunks": [{"content": "Content is not uploaded automatically."}]}]
+                },
+                "project:secondbrain": {"results": [{"chunks": [{"content": "A container is deployed."}]}]},
+                "global:user-preferences": {"results": [{"chunks": [{"content": "The user prefers tools."}]}]},
+            }
+        )
+
+        report = evaluate_recall(mcp)
+
+        self.assertEqual(report["passed"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
