@@ -46,18 +46,20 @@ test('secondbrain_save sends unicode content as ascii-safe storage tokens upstre
   assert.match(calls[0].body.content, /\[\[memory_scope:%E9%A1%B9%E7%9B%AEA\]\]/);
 });
 
-test('secondbrain_recall sends unicode query as ascii-safe storage tokens upstream', async () => {
+test('secondbrain_recall preserves unicode query semantics with JSON-safe wire encoding', async () => {
   const calls = [];
   const callTool = createCallTool(async (path, options) => {
     calls.push({ path, rawBody: options.body, body: JSON.parse(options.body) });
     return { results: [], total: 0 };
   });
 
-  await callTool('secondbrain_recall', { query: '用户偏好是什么？', scope: '项目A' });
+  const query = '用户偏好是什么？';
+  await callTool('secondbrain_recall', { query, scope: '项目A' });
 
   assert.equal(calls[0].path, '/v3/search');
-  assert.equal(calls[0].rawBody.includes('用户'), false);
-  assert.equal(calls[0].body.query, '~u7528~~u6237~~u504f~~u597d~~u662f~~u4ec0~~u4e48~~uff1f~');
+  assert.equal(calls[0].rawBody.includes('~u7528~'), false);
+  assert.equal(calls[0].body.query, query);
+  assert.match(calls[0].rawBody, /\\u7528/);
 });
 
 test('secondbrain_recall decodes stored unicode tokens before returning results', async () => {
@@ -81,6 +83,23 @@ test('secondbrain_recall decodes stored unicode tokens before returning results'
 
   assert.equal(result.results[0].title, '中文记忆');
   assert.equal(result.results[0].chunks[0].content, '中文编码测试：用户偏好容器化部署。');
+});
+
+test('secondbrain_document_search preserves unicode query semantics with JSON-safe wire encoding', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, rawBody: options.body, body: JSON.parse(options.body) });
+    return { results: [], total: 0 };
+  });
+
+  const query = '边缘算力池架构';
+  await callTool('secondbrain_document_search', { query });
+
+  assert.equal(calls[0].path, '/v3/search');
+  assert.equal(calls[0].body.type, 'document');
+  assert.equal(calls[0].rawBody.includes('~u8fb9~'), false);
+  assert.equal(calls[0].body.query, query);
+  assert.match(calls[0].rawBody, /\\u8fb9/);
 });
 
 test('secondbrain_document_get decodes stored unicode tokens before returning details', async () => {

@@ -186,7 +186,7 @@ function createCallTool(upstreamImpl = upstream) {
     switch (normalizeToolName(name)) {
     case 'secondbrain_recall':
       return filterScopedSearchResults(
-        await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: encodeStoredText(args.query), query: encodeStoredText(args.query), limit: args.scope ? 20 : undefined }) }),
+        await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: args.query, query: args.query, limit: args.scope ? 20 : undefined }) }),
         args.scope,
       );
     case 'secondbrain_save':
@@ -199,7 +199,7 @@ function createCallTool(upstreamImpl = upstream) {
     case 'secondbrain_profile':
       return localProfile();
     case 'secondbrain_document_search':
-      return await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: encodeStoredText(args.query), query: encodeStoredText(args.query), type: 'document', containerTag: args.containerTag || undefined }) });
+      return await upstreamImpl('/v3/search', { method: 'POST', body: stringifyUpstreamJson({ q: args.query, query: args.query, type: 'document', containerTag: args.containerTag || undefined }) });
     case 'secondbrain_document_list':
       return cloneAndCleanCollection(await upstreamImpl('/v3/documents/list', { method: 'POST', body: stringifyUpstreamJson({ limit: args.limit, page: args.page, type: args.type, status: args.status }) }));
     case 'secondbrain_document_get':
