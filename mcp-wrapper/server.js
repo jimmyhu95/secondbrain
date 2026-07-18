@@ -1,5 +1,6 @@
 const http = require('http');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT || 8788);
 const API_URL = (
@@ -11,10 +12,14 @@ const API_KEY = process.env.SECONDBRAIN_API_KEY || process.env.SUPERMEMORY_API_K
 const TOKEN = process.env.MCP_BEARER_TOKEN || process.env.SECONDBRAIN_MCP_TOKEN || '';
 const SCOPE_PREFIX = '[[memory_scope:';
 const SCOPE_SUFFIX = ']]';
+const SESSION_SUMMARY_SCHEMA = 'session_summary.v1';
+const SESSION_INGEST_SCHEMA = 'session_ingest.v1';
+const MAX_SESSION_MARKDOWN_CHARS = 50000;
 
 const secondbrainTools = [
   { name: 'secondbrain_recall', description: 'Search SecondBrain private memories.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, scope: { type: 'string' } }, required: ['query'] } },
   { name: 'secondbrain_save', description: 'Save a private memory to SecondBrain.', inputSchema: { type: 'object', properties: { content: { type: 'string' }, scope: { type: 'string' } }, required: ['content'] } },
+  { name: 'secondbrain_session_save', description: 'Save a user-approved Markdown session summary; SecondBrain normalizes it for daily learning.', inputSchema: { type: 'object', properties: { content_markdown: { type: 'string' }, scope: { type: 'string' }, scopes: { type: 'array', items: { type: 'string' } }, session_id: { type: 'string' }, agent: { type: 'string' } }, required: ['content_markdown'] } },
   { name: 'secondbrain_forget', description: 'Delete or invalidate a SecondBrain memory.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, content_or_id: { type: 'string' }, scope: { type: 'string' } } } },
   { name: 'secondbrain_profile', description: 'Get the compiled SecondBrain user profile and wrapper capabilities.', inputSchema: { type: 'object', properties: { scope: { type: 'string' } } } },
   { name: 'secondbrain_document_search', description: 'Search uploaded SecondBrain documents.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, containerTag: { type: 'string' } }, required: ['query'] } },
@@ -110,6 +115,74 @@ function encodeScopedContent(content, scope) {
   return marker ? `${safeContent}\n\n${marker}` : safeContent;
 }
 
+function isSessionScope(scope) {
+  return normalizeScope(scope).toLowerCase().startsWith('session:');
+}
+
+function parseSessionSchema(content) {
+  if (typeof content !== 'string') return null;
+  try {
+    const parsed = JSON.parse(content.trim());
+    if (!parsed || typeof parsed !== 'object') return null;
+    return typeof parsed.schema === 'string' ? parsed.schema : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildSessionIngest(args = {}) {
+  const contentMarkdown = typeof args.content_markdown === 'string' ? args.content_markdown.trim() : '';
+  if (!contentMarkdown) throw new Error('content_markdown is required');
+  if (contentMarkdown.length > MAX_SESSION_MARKDOWN_CHARS) throw new Error('content_markdown exceeds 50000 characters');
+  const requestedScope = normalizeScope(args.scope);
+  const digest = crypto.createHash('sha256').update(contentMarkdown, 'utf8').digest('hex');
+  const scopeSessionId = isSessionScope(requestedScope) ? requestedScope.slice('session:'.length).trim() : '';
+  if (args.session_id != null && typeof args.session_id !== 'string') throw new Error('session_id is invalid');
+  const explicitSessionId = typeof args.session_id === 'string' ? args.session_id.trim() : '';
+  if (scopeSessionId && explicitSessionId && scopeSessionId !== explicitSessionId) {
+    throw new Error('session_id conflicts with session scope');
+  }
+  const sessionId = explicitSessionId || scopeSessionId || `markdown-${digest.slice(0, 16)}`;
+  if (!sessionId) throw new Error('session_id is required');
+  if (sessionId.length > 200 || /[\r\n]/.test(sessionId)) throw new Error('session_id is invalid');
+  const storageScope = `session:${sessionId}`;
+  const scopes = [];
+  if (requestedScope && !isSessionScope(requestedScope)) scopes.push(requestedScope);
+  if (Array.isArray(args.scopes)) {
+    for (const scope of args.scopes) {
+      const normalized = normalizeScope(scope);
+      if (normalized && !isSessionScope(normalized) && !scopes.includes(normalized)) scopes.push(normalized);
+    }
+  }
+  const envelope = {
+    schema: SESSION_INGEST_SCHEMA,
+    source_format: 'markdown',
+    user_authorized: true,
+    session_id: sessionId,
+    scopes,
+    content_markdown: contentMarkdown,
+    ingest_id: digest,
+  };
+  if (typeof args.agent === 'string' && args.agent.trim()) envelope.agent = args.agent.trim();
+  return { envelope, storageScope };
+}
+
+async function saveSessionIngest(upstreamImpl, args) {
+  const ingest = buildSessionIngest(args);
+  const result = await upstreamImpl('/v3/documents', {
+    method: 'POST',
+    body: stringifyUpstreamJson({ content: encodeScopedContent(JSON.stringify(ingest.envelope), ingest.storageScope) }),
+  });
+  const metadata = {
+    schema: SESSION_INGEST_SCHEMA,
+    session_id: ingest.envelope.session_id,
+    storage_scope: ingest.storageScope,
+    ingest_id: ingest.envelope.ingest_id,
+  };
+  if (result && typeof result === 'object' && !Array.isArray(result)) return { ...result, ingestion: metadata };
+  return { result, ingestion: metadata };
+}
+
 function stripScopeMarkers(value) {
   if (typeof value !== 'string') return value;
   return value
@@ -162,6 +235,7 @@ function localProfile() {
       document_list: true,
       full_export: true,
       profile: 'local',
+      markdown_session_ingest: true,
     },
     profile: compiled.profile,
     profile_status: compiled.status,
@@ -218,7 +292,22 @@ function createCallTool(upstreamImpl = upstream) {
         args.scope,
       );
     case 'secondbrain_save':
+      if (isSessionScope(args.scope)) {
+        const schema = parseSessionSchema(args.content);
+        if (schema === SESSION_INGEST_SCHEMA) {
+          throw new Error('session_ingest.v1 is server-managed; use secondbrain_session_save');
+        }
+        if (schema !== SESSION_SUMMARY_SCHEMA) {
+          return await saveSessionIngest(upstreamImpl, {
+            content_markdown: args.content,
+            scope: args.scope,
+            session_id: normalizeScope(args.scope).slice('session:'.length),
+          });
+        }
+      }
       return await upstreamImpl('/v3/documents', { method: 'POST', body: stringifyUpstreamJson({ content: encodeScopedContent(args.content, args.scope) }) });
+    case 'secondbrain_session_save':
+      return await saveSessionIngest(upstreamImpl, args);
     case 'secondbrain_forget': {
       const id = args.id || args.content_or_id;
       if (!id) throw new Error('id or content_or_id is required');
@@ -261,7 +350,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
     const body = await readBody(req);
     if (body.method === 'initialize') {
-      return json(res, 200, mcpResult(body.id, { protocolVersion: '2025-03-26', serverInfo: { name: 'secondbrain-mcp', version: '0.2.0' }, capabilities: { tools: {} } }));
+      return json(res, 200, mcpResult(body.id, { protocolVersion: '2025-03-26', serverInfo: { name: 'secondbrain-mcp', version: '0.3.0' }, capabilities: { tools: {} } }));
     }
     if (body.method === 'tools/list') return json(res, 200, mcpResult(body.id, { tools: listTools() }));
     if (body.method === 'tools/call') {
@@ -286,6 +375,7 @@ if (require.main === module) {
 
 module.exports = {
   createCallTool,
+  buildSessionIngest,
   decodeStoredText,
   encodeStoredText,
   encodeScopedContent,

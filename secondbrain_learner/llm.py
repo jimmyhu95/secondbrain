@@ -13,7 +13,10 @@ class LlmClient:
         if not self.base_url or not self.api_key:
             return []
         prompt = {
-            "instruction": "Extract safe long-term memory candidates from user-approved session summaries. Return JSON array only.",
+            "instruction": (
+                "Extract safe long-term memory candidates from user-approved session summaries, "
+                "including normalized Markdown in source_markdown. Return JSON array only."
+            ),
             "schema": {
                 "type": "preference|fact|decision|rule|project_state",
                 "scope": "global:user-preferences|global:agent-rules|global:learning-digest|project:<name>|topic:<name>|client:<name>",

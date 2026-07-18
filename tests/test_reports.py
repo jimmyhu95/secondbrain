@@ -139,6 +139,7 @@ class ReportsTest(unittest.TestCase):
                 "session_summaries_processed": 4,
                 "session_summaries_pending": 0,
                 "session_summaries_unparsed": 0,
+                "session_ingests_normalized": 2,
             },
             "saved": [],
             "review": [],
@@ -157,6 +158,7 @@ class ReportsTest(unittest.TestCase):
         self.assertIn("Session summaries processed: 4", md)
         self.assertIn("Session summaries pending: 0", md)
         self.assertIn("Session summaries unparsed: 0", md)
+        self.assertIn("Markdown session ingests normalized: 2", md)
 
     def test_renders_daily_recall_evaluation(self):
         report = {

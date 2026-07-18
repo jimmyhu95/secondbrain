@@ -16,6 +16,9 @@ from .sanitize import redact_sensitive, sensitivity_reasons
 SIMILARITY_THRESHOLD = 0.9
 DEFAULT_REPORT_TIMEZONE = "Asia/Shanghai"
 SESSION_SUMMARY_SCHEMA = "session_summary.v1"
+SESSION_INGEST_SCHEMA = "session_ingest.v1"
+SESSION_DOCUMENT_CLASSIFICATIONS = {"session_summary", "session_ingest"}
+MAX_SESSION_MARKDOWN_CHARS = 50000
 _DOCUMENT_GET_ERROR = object()
 
 
@@ -97,6 +100,7 @@ class MemoryLearner:
             "session_summaries_processed": 0,
             "session_summaries_pending": 0,
             "session_summaries_unparsed": 0,
+            "session_ingests_normalized": 0,
         }
         self._document_list_complete = True
         self._remote_document_cache = {}
@@ -104,6 +108,7 @@ class MemoryLearner:
         self._processed_session_document_ids = set()
         self._pending_session_document_ids = set()
         self._unparsed_session_document_ids = set()
+        self._normalized_session_ingest_ids = set()
         self._next_remote_scan_state = None
 
     def _load_summaries(self):
@@ -143,7 +148,10 @@ class MemoryLearner:
 
     def _load_remote_summaries(self, summary_limit):
         try:
-            result = self._mcp_recall("session_summary.v1 user-approved session summary", scope=None)
+            result = self._mcp_recall(
+                "session_summary.v1 session_ingest.v1 user-approved session summary markdown",
+                scope=None,
+            )
         except Exception:
             result = {}
         remote = []
@@ -155,30 +163,42 @@ class MemoryLearner:
             if document_id and document_id in processed_documents:
                 continue
             parsed_summary = None
+            parsed_classification = None
             saw_other_schema = False
+            saw_invalid_session_ingest = False
             for chunk in item.get("chunks", []) or []:
                 content = chunk.get("content", "")
                 parsed = _parse_json_object(content)
-                if parsed and parsed.get("schema") == SESSION_SUMMARY_SCHEMA:
-                    parsed_summary = parsed
+                normalized, classification = _normalize_session_payload(parsed)
+                if normalized:
+                    parsed_summary = normalized
+                    parsed_classification = classification
                     break
-                if parsed and parsed.get("schema"):
+                if classification == "invalid_session_ingest":
+                    saw_invalid_session_ingest = True
+                elif parsed and parsed.get("schema"):
                     saw_other_schema = True
             if parsed_summary and document_id:
                 self._found_session_document_ids.add(document_id)
                 self._pending_session_document_ids.add(document_id)
+                if parsed_classification == "session_ingest":
+                    self._normalized_session_ingest_ids.add(document_id)
                 if len(remote) < summary_limit:
                     self._record_remote_summary(remote, document_id, parsed_summary)
                 continue
-            if saw_other_schema:
+            if saw_other_schema and not saw_invalid_session_ingest:
                 continue
             if document_id:
                 parsed, classification = self._inspect_remote_document(document_id, item)
-                if classification == "session_summary":
+                if classification in SESSION_DOCUMENT_CLASSIFICATIONS:
                     self._found_session_document_ids.add(document_id)
                     self._pending_session_document_ids.add(document_id)
+                    if classification == "session_ingest":
+                        self._normalized_session_ingest_ids.add(document_id)
                     if len(remote) < summary_limit:
                         self._record_remote_summary(remote, document_id, parsed)
+                elif classification == "unparsed_summary":
+                    self._unparsed_session_document_ids.add(document_id)
         remaining = max(0, summary_limit - len(remote))
         remote.extend(self._load_remote_summaries_from_document_list(processed_documents, remaining))
         return remote
@@ -214,11 +234,19 @@ class MemoryLearner:
                     not full_audit
                     and isinstance(cached, dict)
                     and cached.get("fingerprint") == fingerprint
-                    and cached_classification in {"session_summary", "other_schema", "unparsed_summary", "unclassified"}
+                    and cached_classification
+                    in {
+                        "session_summary",
+                        "session_ingest",
+                        "other_schema",
+                        "unparsed_summary",
+                        "unclassified",
+                    }
                 )
                 parsed = None
                 pending_cached_summary = (
-                    cached_classification == "session_summary" and document_id not in processed_documents
+                    cached_classification in SESSION_DOCUMENT_CLASSIFICATIONS
+                    and document_id not in processed_documents
                 )
                 budget_available = len(remote) < summary_limit
                 if cache_usable and (not pending_cached_summary or not budget_available):
@@ -233,8 +261,10 @@ class MemoryLearner:
                         "fingerprint": fingerprint,
                         "classification": classification,
                     }
-                if classification == "session_summary":
+                if classification in SESSION_DOCUMENT_CLASSIFICATIONS:
                     self._found_session_document_ids.add(document_id)
+                    if classification == "session_ingest" and parsed is not None:
+                        self._normalized_session_ingest_ids.add(document_id)
                     if document_id in processed_documents:
                         self._processed_session_document_ids.add(document_id)
                         continue
@@ -280,12 +310,18 @@ class MemoryLearner:
                 return None, "unparsed_summary"
             return None, "unclassified"
         saw_other_schema = False
+        saw_invalid_session_ingest = False
         for key in ("content", "raw", "summary"):
             parsed = _parse_json_object(document.get(key))
-            if parsed and parsed.get("schema") == SESSION_SUMMARY_SCHEMA:
-                return parsed, "session_summary"
+            normalized, classification = _normalize_session_payload(parsed)
+            if normalized:
+                return normalized, classification
+            if classification == "invalid_session_ingest":
+                saw_invalid_session_ingest = True
             if parsed and parsed.get("schema"):
                 saw_other_schema = True
+        if saw_invalid_session_ingest:
+            return None, "unparsed_summary"
         if saw_other_schema:
             return None, "other_schema"
         if _has_session_summary_evidence(listing_item) or _has_session_summary_evidence(document):
@@ -465,6 +501,7 @@ class MemoryLearner:
         self._discovery["session_summaries_processed"] = len(self._processed_session_document_ids)
         self._discovery["session_summaries_pending"] = len(self._pending_session_document_ids)
         self._discovery["session_summaries_unparsed"] = len(self._unparsed_session_document_ids)
+        self._discovery["session_ingests_normalized"] = len(self._normalized_session_ingest_ids)
         report["discovery"] = dict(self._discovery)
         recall_eval = report.get("recall_eval", {})
         recall_degraded = recall_eval.get("error") or recall_eval.get("passed", 0) < recall_eval.get("total", 0)
@@ -682,9 +719,110 @@ def _parse_json_object(value):
         return None
 
 
+def _normalize_session_payload(parsed):
+    if not isinstance(parsed, dict):
+        return None, None
+    schema = parsed.get("schema")
+    if schema == SESSION_SUMMARY_SCHEMA:
+        return parsed, "session_summary"
+    if schema != SESSION_INGEST_SCHEMA:
+        return None, None
+    normalized = _normalize_markdown_session_ingest(parsed)
+    if normalized is None:
+        return None, "invalid_session_ingest"
+    return normalized, "session_ingest"
+
+
+def _normalize_markdown_session_ingest(ingest):
+    if ingest.get("user_authorized") is not True:
+        return None
+    if str(ingest.get("source_format", "")).strip().lower() not in {"markdown", "md"}:
+        return None
+    session_value = ingest.get("session_id")
+    markdown_value = ingest.get("content_markdown")
+    if not isinstance(session_value, str) or not isinstance(markdown_value, str):
+        return None
+    session_id = session_value.strip()
+    markdown = markdown_value.strip()
+    if not session_id or not markdown or len(markdown) > MAX_SESSION_MARKDOWN_CHARS:
+        return None
+    if len(session_id) > 200 or re.search(r"[\r\n]", session_id):
+        return None
+    scopes = ingest.get("scopes", [])
+    if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
+        return None
+    ingest_id = ingest.get("ingest_id")
+    if not isinstance(ingest_id, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", ingest_id):
+        return None
+    expected_ingest_id = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
+    if ingest_id.lower() != expected_ingest_id:
+        return None
+    normalized = {
+        "schema": SESSION_SUMMARY_SCHEMA,
+        "normalized_from": SESSION_INGEST_SCHEMA,
+        "source_format": "markdown",
+        "user_authorized": True,
+        "session_id": session_id,
+        "scopes": [scope.strip() for scope in scopes if scope.strip()],
+        "source_markdown": markdown,
+        "ingest_id": expected_ingest_id,
+        "candidate_memories": [],
+    }
+    if ingest.get("agent"):
+        normalized["agent"] = str(ingest["agent"])
+    normalized.update(_extract_markdown_summary_fields(markdown))
+    return normalized
+
+
+def _extract_markdown_summary_fields(markdown):
+    aliases = {
+        "user_goal": {"用户目标", "目标", "任务目标", "usergoal", "goal"},
+        "decisions": {"决策", "决定", "关键决策", "decisions", "decision"},
+        "facts": {"事实", "关键事实", "已验证事实", "facts", "fact"},
+        "preference_signals": {"用户偏好", "偏好", "偏好信号", "preferences", "preference"},
+        "agent_corrections": {
+            "agent纠正",
+            "agent修正",
+            "协作规则",
+            "纠错",
+            "agentcorrections",
+            "corrections",
+        },
+    }
+    alias_to_field = {
+        _normalize_markdown_heading(alias): field
+        for field, field_aliases in aliases.items()
+        for alias in field_aliases
+    }
+    fields = {field: [] for field in aliases}
+    active_field = None
+    in_code_fence = False
+    for raw_line in markdown.splitlines():
+        line = raw_line.strip()
+        if line.startswith("```"):
+            in_code_fence = not in_code_fence
+            continue
+        if in_code_fence:
+            continue
+        heading = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
+        if heading:
+            active_field = alias_to_field.get(_normalize_markdown_heading(heading.group(1)))
+            continue
+        if not active_field or not line:
+            continue
+        value = re.sub(r"^(?:[-*+]\s+|\d+[.)]\s+)", "", line).strip()
+        if value:
+            fields[active_field].append(value)
+    return {field: values for field, values in fields.items() if values}
+
+
+def _normalize_markdown_heading(value):
+    return re.sub(r"[\s_\-:：]+", "", str(value).strip().lower())
+
+
 def _has_session_summary_evidence(value):
     if isinstance(value, dict):
-        if value.get("schema") == SESSION_SUMMARY_SCHEMA:
+        if value.get("schema") in {SESSION_SUMMARY_SCHEMA, SESSION_INGEST_SCHEMA}:
             return True
         return any(
             _has_session_summary_evidence(value.get(key))
@@ -692,7 +830,13 @@ def _has_session_summary_evidence(value):
         )
     if isinstance(value, str):
         normalized = value.lower().replace("-", " ").replace("_", " ")
-        return SESSION_SUMMARY_SCHEMA in value.lower() or "session summary" in normalized
+        lowered = value.lower()
+        return (
+            SESSION_SUMMARY_SCHEMA in lowered
+            or SESSION_INGEST_SCHEMA in lowered
+            or "session summary" in normalized
+            or "session ingest" in normalized
+        )
     return False
 
 

@@ -18,6 +18,7 @@ The system is designed around one rule: conversations are not uploaded automatic
 
 - `secondbrain_recall`
 - `secondbrain_save`
+- `secondbrain_session_save`
 - `secondbrain_forget`
 - `secondbrain_profile`
 - `secondbrain_document_search`
@@ -33,9 +34,11 @@ The wrapper still accepts hidden legacy aliases such as `save`, `recall`, `docum
 
 1. At session start, the agent calls `secondbrain_recall` for profile, preferences, agent rules, recent digest, and project scope.
 2. During the session, nothing is saved automatically.
-3. At session end, the user may ask the agent to produce a `session_summary.v1` summary.
-4. The agent calls `secondbrain_save(content, scope)` with the approved summary.
-5. The daily learner runs asynchronously, extracts high-confidence safe candidate memories, writes a report, and saves durable memories back to SecondBrain.
+3. At session end, the user may ask the agent to save a reusable summary. The agent may keep its native Markdown format.
+4. The agent calls `secondbrain_session_save(content_markdown, scope, session_id)`. The MCP wrapper creates a server-authorized `session_ingest.v1` envelope.
+5. The daily learner normalizes the Markdown into its internal `session_summary.v1` representation, extracts high-confidence safe candidate memories, writes a report, and saves durable memories back to SecondBrain.
+
+Compatibility: existing agents may still send canonical `session_summary.v1` JSON with `secondbrain_save`. Markdown sent through `secondbrain_save` is automatically wrapped only when its scope starts with `session:`; ordinary project Markdown remains a knowledge document and is not learned as user memory.
 
 Before saving, the learner performs lightweight quality checks:
 

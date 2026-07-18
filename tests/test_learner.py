@@ -1,4 +1,5 @@
 ﻿import json
+import hashlib
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -295,6 +296,188 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(mcp.saved[0]["scope"], "global:agent-rules")
             self.assertIn("verify server state", mcp.saved[0]["content"])
             self.assertEqual(report["input_count"], 1)
+
+    def test_normalizes_authorized_markdown_session_ingest_for_llm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            markdown = (
+                "# 会话摘要\n\n"
+                "## 用户目标\n- 让 SecondBrain 接受 Markdown 摘要。\n\n"
+                "## 决策\n- 服务端负责格式归一化。\n\n"
+                "## 用户偏好\n- 用户偏好低资源私有部署。"
+            )
+            ingest = {
+                "schema": "session_ingest.v1",
+                "source_format": "markdown",
+                "user_authorized": True,
+                "session_id": "markdown-session-1",
+                "scopes": ["project:secondbrain"],
+                "content_markdown": markdown,
+                "ingest_id": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+            }
+            mcp = FakeMcp(
+                remote_results={
+                    "results": [
+                        {
+                            "documentId": "markdown-ingest-1",
+                            "chunks": [{"content": json.dumps(ingest, ensure_ascii=False)}],
+                        }
+                    ]
+                }
+            )
+            llm = RecordingLlm()
+            learner = MemoryLearner(self.make_config(tmp, dry_run=True), mcp=mcp, llm=llm)
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 1)
+            self.assertEqual(report["discovery"]["session_ingests_normalized"], 1)
+            normalized = llm.summaries[0]
+            self.assertEqual(normalized["schema"], "session_summary.v1")
+            self.assertEqual(normalized["normalized_from"], "session_ingest.v1")
+            self.assertEqual(normalized["session_id"], "markdown-session-1")
+            self.assertEqual(normalized["scopes"], ["project:secondbrain"])
+            self.assertIn("接受 Markdown 摘要", normalized["user_goal"][0])
+            self.assertIn("服务端负责格式归一化", normalized["decisions"][0])
+            self.assertIn("低资源私有部署", normalized["preference_signals"][0])
+            self.assertIn("# 会话摘要", normalized["source_markdown"])
+
+    def test_rejects_markdown_ingest_with_invalid_content_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ingest = {
+                "schema": "session_ingest.v1",
+                "source_format": "markdown",
+                "user_authorized": True,
+                "session_id": "digest-mismatch",
+                "scopes": [],
+                "content_markdown": "# 摘要\n- 该内容已被篡改。",
+                "ingest_id": "0" * 64,
+            }
+            mcp = FakeMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "digest-mismatch", "title": "session_ingest.v1"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={"digest-mismatch": {"content": json.dumps(ingest, ensure_ascii=False)}},
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 0)
+            self.assertEqual(report["discovery"]["session_ingests_normalized"], 0)
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 1)
+
+    def test_refetches_full_document_when_recall_chunk_has_incomplete_ingest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            markdown = "# 会话摘要\n\n## 决策\n- 回源读取完整文档。"
+            incomplete = {
+                "schema": "session_ingest.v1",
+                "source_format": "markdown",
+                "user_authorized": True,
+                "session_id": "full-document-ingest",
+                "scopes": [],
+                "content_markdown": markdown,
+            }
+            complete = {
+                **incomplete,
+                "ingest_id": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+            }
+            mcp = FakeMcp(
+                remote_results={
+                    "results": [
+                        {
+                            "documentId": "full-document-ingest",
+                            "chunks": [{"content": json.dumps(incomplete, ensure_ascii=False)}],
+                        }
+                    ]
+                },
+                documents={
+                    "full-document-ingest": {"content": json.dumps(complete, ensure_ascii=False)}
+                },
+            )
+            llm = RecordingLlm()
+            learner = MemoryLearner(self.make_config(tmp, dry_run=True), mcp=mcp, llm=llm)
+
+            report = learner.run_once()
+
+            self.assertEqual(mcp.document_get_calls, ["full-document-ingest"])
+            self.assertEqual(report["input_count"], 1)
+            self.assertEqual(report["discovery"]["session_ingests_normalized"], 1)
+            self.assertEqual(llm.summaries[0]["session_id"], "full-document-ingest")
+
+    def test_rejects_unauthorized_markdown_ingest_as_unparsed_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ingest = {
+                "schema": "session_ingest.v1",
+                "source_format": "markdown",
+                "user_authorized": False,
+                "session_id": "unauthorized-markdown",
+                "content_markdown": "# 摘要\n- 不应被学习。",
+            }
+            mcp = FakeMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "unauthorized-ingest", "title": "session_ingest.v1"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={"unauthorized-ingest": {"content": json.dumps(ingest, ensure_ascii=False)}},
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 0)
+            self.assertEqual(report["discovery"]["session_ingests_normalized"], 0)
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 1)
+            self.assertIn("summary_candidates_unparsed", [item["code"] for item in report["alerts"]])
+
+    def test_rejects_markdown_ingest_with_null_required_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ingest = {
+                "schema": "session_ingest.v1",
+                "source_format": "markdown",
+                "user_authorized": True,
+                "session_id": None,
+                "scopes": [],
+                "content_markdown": None,
+            }
+            mcp = FakeMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "null-ingest", "title": "session_ingest.v1"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={"null-ingest": {"content": json.dumps(ingest)}},
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 0)
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 1)
+
+    def test_plain_markdown_document_is_not_treated_as_session_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp = FakeMcp(
+                document_pages={
+                    1: {
+                        "memories": [{"id": "ordinary-markdown", "title": "# AI Edge 架构文档"}],
+                        "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                    }
+                },
+                documents={"ordinary-markdown": {"content": "# AI Edge 架构文档\n\n这是普通项目知识。"}},
+            )
+            learner = MemoryLearner(self.make_config(tmp), mcp=mcp, llm=EmptyLlm())
+
+            report = learner.run_once()
+
+            self.assertEqual(report["input_count"], 0)
+            self.assertEqual(report["discovery"]["session_ingests_normalized"], 0)
+            self.assertEqual(report["discovery"]["session_summaries_unparsed"], 0)
 
     def test_fetches_full_remote_document_when_search_chunk_is_partial_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -608,6 +791,40 @@ class MemoryLearnerTest(unittest.TestCase):
             self.assertEqual(second_report["discovery"]["scan_mode"], "incremental")
             self.assertEqual(second_report["discovery"]["document_gets_skipped_unchanged"], 2)
             self.assertEqual(second_mcp.document_get_calls, [])
+
+    def test_incremental_scan_does_not_count_cached_processed_ingest_as_normalized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            markdown = "# 会话摘要\n\n## 事实\n- 已处理摘要不应重复计数。"
+            ingest = {
+                "schema": "session_ingest.v1",
+                "source_format": "markdown",
+                "user_authorized": True,
+                "session_id": "cached-ingest",
+                "scopes": [],
+                "content_markdown": markdown,
+                "ingest_id": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+            }
+            pages = {
+                1: {
+                    "memories": [{"id": "cached-ingest", "updatedAt": "2026-07-17T01:00:00Z"}],
+                    "pagination": {"currentPage": 1, "limit": 25, "totalItems": 1, "totalPages": 1},
+                }
+            }
+            documents = {"cached-ingest": {"content": json.dumps(ingest, ensure_ascii=False)}}
+            MemoryLearner(
+                self.make_config(tmp),
+                mcp=FakeMcp(document_pages=pages, documents=documents),
+                llm=EmptyLlm(),
+            ).run_once()
+            incremental_mcp = FakeMcp(document_pages=pages, documents=documents)
+
+            report = MemoryLearner(
+                self.make_config(tmp), mcp=incremental_mcp, llm=EmptyLlm()
+            ).run_once()
+
+            self.assertEqual(report["discovery"]["scan_mode"], "incremental")
+            self.assertEqual(incremental_mcp.document_get_calls, [])
+            self.assertEqual(report["discovery"]["session_ingests_normalized"], 0)
 
     def test_incremental_scan_refetches_changed_documents(self):
         with tempfile.TemporaryDirectory() as tmp:

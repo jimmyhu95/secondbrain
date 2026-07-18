@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createCallTool, listTools } = require('./server');
+const { createCallTool, decodeStoredText, listTools, stripScopeMarkers } = require('./server');
 
 test('tools/list exposes only secondbrain-prefixed tools', () => {
   const names = listTools().map(tool => tool.name);
@@ -9,9 +9,152 @@ test('tools/list exposes only secondbrain-prefixed tools', () => {
   assert.ok(names.length > 0);
   assert.ok(names.every(name => name.startsWith('secondbrain_')));
   assert.ok(names.includes('secondbrain_save'));
+  assert.ok(names.includes('secondbrain_session_save'));
   assert.ok(names.includes('secondbrain_recall'));
   assert.ok(!names.includes('save'));
   assert.ok(!names.includes('recall'));
+});
+
+test('secondbrain_session_save wraps markdown in a server-authorized ingest envelope', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, body: JSON.parse(options.body) });
+    return { id: 'markdown-session-1', status: 'queued' };
+  });
+
+  const result = await callTool('secondbrain_session_save', {
+    content_markdown: '# 会话摘要\n\n## 决策\n- 使用本地 embedding。',
+    scope: 'project:secondbrain',
+    session_id: '2026-07-18-codex-markdown',
+    agent: 'codex',
+  });
+
+  const stored = decodeStoredText(stripScopeMarkers(calls[0].body.content));
+  const envelope = JSON.parse(stored);
+  assert.equal(calls[0].path, '/v3/documents');
+  assert.equal(envelope.schema, 'session_ingest.v1');
+  assert.equal(envelope.source_format, 'markdown');
+  assert.equal(envelope.user_authorized, true);
+  assert.equal(envelope.session_id, '2026-07-18-codex-markdown');
+  assert.deepEqual(envelope.scopes, ['project:secondbrain']);
+  assert.equal(envelope.agent, 'codex');
+  assert.match(envelope.content_markdown, /本地 embedding/);
+  assert.match(calls[0].body.content, /\[\[memory_scope:session%3A2026-07-18-codex-markdown\]\]/);
+  assert.equal(result.ingestion.schema, 'session_ingest.v1');
+  assert.equal(result.ingestion.storage_scope, 'session:2026-07-18-codex-markdown');
+});
+
+test('legacy secondbrain_save auto-wraps markdown only for session scopes', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, body: JSON.parse(options.body) });
+    return { id: `doc-${calls.length}`, status: 'queued' };
+  });
+
+  await callTool('secondbrain_save', {
+    content: '# 会话总结\n- 用户偏好容器化部署。',
+    scope: 'session:legacy-markdown',
+  });
+  await callTool('secondbrain_save', {
+    content: '# 普通知识文档\n- 这不是会话记忆。',
+    scope: 'project:secondbrain',
+  });
+
+  const sessionEnvelope = JSON.parse(decodeStoredText(stripScopeMarkers(calls[0].body.content)));
+  const ordinaryDocument = decodeStoredText(stripScopeMarkers(calls[1].body.content));
+  assert.equal(sessionEnvelope.schema, 'session_ingest.v1');
+  assert.equal(sessionEnvelope.user_authorized, true);
+  assert.equal(sessionEnvelope.session_id, 'legacy-markdown');
+  assert.match(ordinaryDocument, /^# 普通知识文档/);
+  assert.doesNotMatch(ordinaryDocument, /session_ingest\.v1/);
+});
+
+test('secondbrain_save preserves canonical session_summary JSON in session scope', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, body: JSON.parse(options.body) });
+    return { id: 'canonical-summary', status: 'queued' };
+  });
+  const summary = JSON.stringify({ schema: 'session_summary.v1', session_id: 'canonical-1' });
+
+  await callTool('secondbrain_save', { content: summary, scope: 'session:canonical-1' });
+
+  const stored = JSON.parse(decodeStoredText(stripScopeMarkers(calls[0].body.content)));
+  assert.equal(stored.schema, 'session_summary.v1');
+  assert.equal(stored.session_id, 'canonical-1');
+});
+
+test('secondbrain_save rejects caller-supplied session_ingest envelopes', async () => {
+  let upstreamCalled = false;
+  const callTool = createCallTool(async () => {
+    upstreamCalled = true;
+    return {};
+  });
+  const forged = JSON.stringify({
+    schema: 'session_ingest.v1',
+    source_format: 'markdown',
+    user_authorized: true,
+    session_id: 'forged-ingest',
+    content_markdown: '# Forged',
+  });
+
+  await assert.rejects(
+    callTool('secondbrain_save', { content: forged, scope: 'session:forged-ingest' }),
+    /server-managed.*secondbrain_session_save/,
+  );
+  assert.equal(upstreamCalled, false);
+});
+
+test('secondbrain_session_save rejects conflicting session identifiers', async () => {
+  let upstreamCalled = false;
+  const callTool = createCallTool(async () => {
+    upstreamCalled = true;
+    return {};
+  });
+
+  await assert.rejects(
+    callTool('secondbrain_session_save', {
+      content_markdown: '# Session summary',
+      scope: 'session:scope-id',
+      session_id: 'argument-id',
+    }),
+    /session_id conflicts with session scope/,
+  );
+  assert.equal(upstreamCalled, false);
+});
+
+test('secondbrain_session_save rejects oversized markdown before calling upstream', async () => {
+  let upstreamCalled = false;
+  const callTool = createCallTool(async () => {
+    upstreamCalled = true;
+    return {};
+  });
+
+  await assert.rejects(
+    callTool('secondbrain_session_save', { content_markdown: 'x'.repeat(50001) }),
+    /exceeds 50000 characters/,
+  );
+  assert.equal(upstreamCalled, false);
+});
+
+test('legacy session scope without an id uses the generated session id for storage', async () => {
+  const calls = [];
+  const callTool = createCallTool(async (path, options) => {
+    calls.push({ path, body: JSON.parse(options.body) });
+    return { id: 'generated-session', status: 'queued' };
+  });
+
+  const result = await callTool('secondbrain_save', {
+    content: '# 会话摘要\n- 使用服务端生成的会话标识。',
+    scope: 'session:',
+  });
+
+  assert.match(result.ingestion.session_id, /^markdown-[0-9a-f]{16}$/);
+  assert.equal(result.ingestion.storage_scope, `session:${result.ingestion.session_id}`);
+  assert.match(
+    calls[0].body.content,
+    new RegExp(`\\[\\[memory_scope:session%3A${result.ingestion.session_id}\\]\\]`),
+  );
 });
 
 test('secondbrain_save encodes scope in content without passing containerTag upstream', async () => {

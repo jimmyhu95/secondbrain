@@ -59,6 +59,7 @@ def render_markdown_report(report):
             f"- Session summaries processed: {discovery.get('session_summaries_processed', 0)}",
             f"- Session summaries pending: {discovery.get('session_summaries_pending', 0)}",
             f"- Session summaries unparsed: {discovery.get('session_summaries_unparsed', 0)}",
+            f"- Markdown session ingests normalized: {discovery.get('session_ingests_normalized', 0)}",
         ]
     )
     stats = safe_report.get("mcp_stats", {})
