@@ -4,6 +4,40 @@ SecondBrain is a private memory layer for agent workflows. It gives local and re
 
 The system is designed around one rule: conversations are not uploaded automatically. Agents save only distilled summaries when the user explicitly asks them to.
 
+## Feature Highlights
+
+- **One memory service for every agent:** Codex, terminal agents, remote workstations, and other HTTP MCP clients can read and write the same scoped memory store.
+- **Markdown-first session ingest:** agents send their native Markdown through `secondbrain_session_save`; the server creates and validates the authorized `session_ingest.v1` envelope, content digest, session ID, and storage scope.
+- **Explicit consent boundary:** calling the dedicated session tool is the authorization signal. Ordinary documents and project Markdown are never silently promoted into user memory.
+- **Daily background learning:** a lightweight one-shot learner discovers new summaries, redacts sensitive values, calls an OpenAI-compatible model, classifies durable memories, and writes the results back through MCP.
+- **Long-lived user context:** versioned memory blocks, a preference timeline, project context, agent rules, and a compiled `user_profile.v1` help new sessions quickly recover stable working context.
+- **Quality controls:** confidence routing, scoped near-duplicate detection, conflict checks, processed-document tracking, recall evaluation, and alert files keep learning auditable.
+- **Reliable incremental discovery:** MCP recall provides fast candidates while paginated document listing provides authoritative discovery; periodic full audits protect against stale cache state.
+- **Deployment-friendly:** the MCP wrapper and learner are containerized, the learner runs on a systemd timer, and the storage/API backend remains replaceable through environment configuration.
+- **Backward compatible:** hidden bare and `supermemory_*` aliases remain callable for older agents while new clients see only the `secondbrain_*` tool surface.
+
+## Architecture at a Glance
+
+```mermaid
+flowchart LR
+    A[Local and remote agents] -->|recall and approved saves| M[SecondBrain MCP]
+    M --> S[Private document and vector store]
+    T[Daily systemd timer] --> L[One-shot learner container]
+    L -->|discover summaries| M
+    L -->|redact and distill| P[OpenAI-compatible LLM]
+    L -->|save durable memories| M
+    L --> R[Reports, alerts, review queue]
+    L --> B[Memory blocks and user profile]
+    B -->|read-only profile| M
+    M -->|scoped memory and profile| A
+```
+
+The LLM and embedding backend are deliberately decoupled. Deployments can use a local embedding sidecar while keeping the learner model configurable, or keep both services private when local resources allow.
+
+## Agent Contract
+
+At task start, recall only the scopes relevant to the current user and project. During the task, do not upload raw conversations. At task end, call `secondbrain_session_save` only after the user explicitly asks to preserve a distilled Markdown summary. Never store passwords, API keys, access tokens, cookies, private keys, or other credentials in SecondBrain.
+
 ## Components
 
 - `mcp-wrapper/`: HTTP MCP wrapper exposing `secondbrain_*` tools and hidden legacy aliases for older agents.
