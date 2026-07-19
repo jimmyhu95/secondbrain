@@ -53,5 +53,13 @@ class McpClient:
             args["scope"] = scope
         return self.call_tool("secondbrain_recall", args)
 
-    def document_list(self):
-        return self.call_tool("secondbrain_document_list", {})
+    def document_list(self, limit=None, page=None):
+        args = {}
+        if limit is not None:
+            args["limit"] = limit
+        if page is not None:
+            args["page"] = page
+        return self.call_tool("secondbrain_document_list", args)
+
+    def document_get(self, document_id):
+        return self.call_tool("secondbrain_document_get", {"documentId": document_id})

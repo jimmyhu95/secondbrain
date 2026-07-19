@@ -1,0 +1,6 @@
+services:
+  secondbrain-mcp:
+    environment:
+      SECONDBRAIN_PROFILE_PATH: /data/secondbrain-state/user_profile.json
+    volumes:
+      - /opt/secondbrain/learning/state:/data/secondbrain-state:ro

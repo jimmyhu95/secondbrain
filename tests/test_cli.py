@@ -14,6 +14,7 @@ class CliTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
         self.assertIn("run-once", result.stdout)
+        self.assertIn("eval-recall", result.stdout)
 
 
 if __name__ == "__main__":
